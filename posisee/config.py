@@ -25,7 +25,10 @@ FAIL_RESET_TIME = 3.0      # 대기 중 감지 실패가 이보다 길면 타이
 CALIBRATION_TIME = 3.0     # 기준 자세 측정 시간
 FRAME_TIMEOUT = 1.0        # 이 시간 동안 프레임이 없으면 웹캠 끊김으로 보고 감지 실패
 
-# 화면 제어 (강도 낮음)
+# 화면 제어 방식: "lock" = 화면 잠금(Esc 외 모든 키보드·마우스 입력 차단), "scroll" = 강제 스크롤
+INTERVENTION = "lock"
+
+# 강제 스크롤 (INTERVENTION = "scroll"일 때, 강도 낮음)
 SCROLL_DELTA = -120        # 휠 한 칸 아래로
 SCROLL_INTERVAL_MS = 300
 

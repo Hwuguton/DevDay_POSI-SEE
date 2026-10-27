@@ -35,6 +35,8 @@ class MainWindow(QMainWindow):
         self.calibrating_until: float | None = None
         self.calib_samples = []
         self.target = None
+        self.input_lock = winctl.InputLock()
+        self.active = False   # 개입(경고 + 화면 제어) 실행 중
         self.last_frame = time.monotonic()
         self.camera_error: str | None = None
 
@@ -75,7 +77,7 @@ class MainWindow(QMainWindow):
         status_row.addWidget(QLabel("자세 상태"))
         status_row.addWidget(self.posture_label)
         status_row.addSpacing(16)
-        status_row.addWidget(QLabel("강제 스크롤"))
+        status_row.addWidget(QLabel("화면 잠금" if config.INTERVENTION == "lock" else "강제 스크롤"))
         status_row.addWidget(self.scroll_label)
         status_row.addStretch()
 
@@ -131,7 +133,9 @@ class MainWindow(QMainWindow):
         else:
             badge(self.posture_label, "정상", COLORS["good"])
 
-        if m.intervening:
+        if m.intervening and config.INTERVENTION == "lock":
+            badge(self.scroll_label, "작동" if self.input_lock.locked else "작동 (잠금 실패)", COLORS["bad"])
+        elif m.intervening:
             badge(self.scroll_label, "작동" if self.target else "작동 (대상 창 없음)", COLORS["bad"])
         else:
             badge(self.scroll_label, "대기", COLORS["idle"])
@@ -192,17 +196,23 @@ class MainWindow(QMainWindow):
         self._refresh(smoothed)
 
     def _sync_intervention(self):
-        active = self.monitor.intervening
-        if active and not self.scroll_timer.isActive():
+        want = self.monitor.intervening
+        if want and not self.active:
+            self.active = True
             self.message_label.setText("")
-            self.target = winctl.foreground_target()
             self.overlay.show_warning()
-            self.scroll_timer.start()
-        elif not active and self.scroll_timer.isActive():
+            if config.INTERVENTION == "lock":
+                self.input_lock.lock()
+            else:
+                self.target = winctl.foreground_target()
+                self.scroll_timer.start()
+        elif not want and self.active:
             self.message_label.setText("")
             self._stop_intervention()
 
     def _stop_intervention(self):
+        self.active = False
+        self.input_lock.unlock()
         self.scroll_timer.stop()
         self.overlay.hide()
         self.target = None
