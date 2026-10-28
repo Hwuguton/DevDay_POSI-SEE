@@ -4,16 +4,16 @@ import time
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont, QImage, QPixmap
-from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QMainWindow, QPushButton,
+from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
                                QVBoxLayout, QWidget)
 
 from . import config, winctl
 from .camera import CameraWorker
 from .config import Baseline
+from .gauge import COLORS, FloatingGauge, PostureGauge
 from .overlay import WarningOverlay
-from .posture import Classifier, Monitor, Phase, Reading, Smoother, deviations
-
-COLORS = {"good": "#2e7d32", "warn": "#f9a825", "bad": "#e53935", "idle": "#757575"}
+from .posture import Monitor, Phase, Reading, Smoother, classify, deviations
+from .report import Sample, SessionStats, format_duration, format_report
 
 
 def badge(label: QLabel, text: str, color: str):
@@ -28,7 +28,6 @@ class MainWindow(QMainWindow):
 
         self.baseline: Baseline | None = config.load_baseline()
         self.smoother = Smoother()
-        self.classifier = Classifier()
         self.monitor = Monitor()
         self.overlay = WarningOverlay()
         self.paused = False
@@ -39,8 +38,13 @@ class MainWindow(QMainWindow):
         self.active = False   # 개입(경고 + 화면 제어) 실행 중
         self.last_frame = time.monotonic()
         self.camera_error: str | None = None
+        self.missing_since: float | None = None   # 사람이 안 보이기 시작한 시각
+        self.stats = SessionStats(time.monotonic())
+        self.floating = FloatingGauge()
 
         self._build_ui()
+        if config.FLOATING_GAUGE:
+            self.floating.show_at_saved()
 
         self.scroll_timer = QTimer(self, interval=config.SCROLL_INTERVAL_MS)
         self.scroll_timer.timeout.connect(self._do_scroll)
@@ -81,8 +85,7 @@ class MainWindow(QMainWindow):
         status_row.addWidget(self.scroll_label)
         status_row.addStretch()
 
-        self.detail_label = QLabel()
-        self.detail_label.setStyleSheet("color:#666;")
+        self.gauge = PostureGauge()
         self.message_label = QLabel()
         self.message_label.setWordWrap(True)
 
@@ -90,13 +93,16 @@ class MainWindow(QMainWindow):
         self.calib_btn.clicked.connect(self._start_calibration)
         self.pause_btn = QPushButton("일시정지")
         self.pause_btn.clicked.connect(self._toggle_pause)
-        for b in (self.calib_btn, self.pause_btn):
+        self.float_btn = QPushButton("상시 게이지 숨기기" if config.FLOATING_GAUGE else "상시 게이지 표시")
+        self.float_btn.clicked.connect(self._toggle_floating)
+        for b in (self.calib_btn, self.pause_btn, self.float_btn):
             b.setMinimumHeight(40)
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
         btn_row = QHBoxLayout()
         btn_row.addWidget(self.calib_btn)
         btn_row.addWidget(self.pause_btn)
+        btn_row.addWidget(self.float_btn)
 
         hint = QLabel("Esc: 긴급 정지 (어느 창에서든 동작)")
         hint.setStyleSheet("color:#888;")
@@ -104,7 +110,7 @@ class MainWindow(QMainWindow):
         root = QVBoxLayout()
         root.addWidget(self.preview, alignment=Qt.AlignmentFlag.AlignHCenter)
         root.addLayout(status_row)
-        root.addWidget(self.detail_label)
+        root.addWidget(self.gauge)
         root.addWidget(self.message_label)
         root.addLayout(btn_row)
         root.addWidget(hint)
@@ -123,13 +129,16 @@ class MainWindow(QMainWindow):
             badge(self.posture_label, "기준 미설정", COLORS["idle"])
         elif self.paused:
             badge(self.posture_label, "일시정지", COLORS["idle"])
+        elif self.away:
+            badge(self.posture_label, "자리 비움", COLORS["idle"])
         elif not m.detected:
             badge(self.posture_label, "감지 실패", COLORS["idle"])
         elif m.phase is Phase.INTERVENING:
-            badge(self.posture_label, "경고", COLORS["bad"])
+            badge(self.posture_label, "잠금" if config.INTERVENTION == "lock" else "개입", COLORS["bad"])
+        elif m.phase is Phase.SUSPECT and m.severe:
+            badge(self.posture_label, f"경고 ({m.time_left:.1f}초 뒤 잠금)", COLORS["bad"])
         elif m.phase is Phase.SUSPECT:
-            left = max(0.0, m.warn_delay - m.bad_elapsed)
-            badge(self.posture_label, f"의심 ({left:.1f}초)", COLORS["warn"])
+            badge(self.posture_label, f"주의 ({m.time_left:.1f}초 뒤 잠금)", COLORS["warn"])
         else:
             badge(self.posture_label, "정상", COLORS["good"])
 
@@ -140,12 +149,15 @@ class MainWindow(QMainWindow):
         else:
             badge(self.scroll_label, "대기", COLORS["idle"])
 
-        if smoothed is not None and self.baseline is not None:
-            neck, face = deviations(smoothed, self.baseline)
-            self.detail_label.setText(f"목 길이 {-neck * 100:+.0f}% · 얼굴 크기 {face * 100:+.0f}% "
-                                      f"(진입 {config.ENTER_DEVIATION:.0%} / 복귀 {config.EXIT_DEVIATION:.0%})")
-        elif smoothed is None:
-            self.detail_label.setText("")
+        gauges = (self.gauge, self.floating.gauge)
+        if (smoothed is not None and self.baseline is not None and not self.paused
+                and self.calibrating_until is None):
+            worst = max(deviations(smoothed, self.baseline))
+            for g in gauges:
+                g.set_value(worst)
+        else:
+            for g in gauges:
+                g.set_idle(self.posture_label.text())
 
         if self.camera_error:
             self.message_label.setText(self.camera_error)
@@ -161,8 +173,19 @@ class MainWindow(QMainWindow):
         self.camera_error = msg
         self._feed(Reading.NONE, None)
 
+    @property
+    def away(self) -> bool:
+        return (self.missing_since is not None
+                and time.monotonic() - self.missing_since >= config.AWAY_TIME)
+
+    def _mark_missing(self, now: float):
+        if self.missing_since is None:
+            self.missing_since = now
+
     def _check_frames(self):
-        if time.monotonic() - self.last_frame > config.FRAME_TIMEOUT:
+        now = time.monotonic()
+        if now - self.last_frame > config.FRAME_TIMEOUT:
+            self._mark_missing(now)
             self.smoother.reset()
             self._feed(Reading.NONE, None)   # 웹캠 끊김 → 반드시 개입 중지
 
@@ -170,9 +193,14 @@ class MainWindow(QMainWindow):
         now = time.monotonic()
         self.last_frame = now
         if metrics is None:
+            self._mark_missing(now)
             self.smoother.reset()
             self._feed(Reading.NONE, None)
             return
+        if self.away:
+            self.message_label.setText(
+                f"돌아오셨네요. (자리 비움 {format_duration(now - self.missing_since)})")
+        self.missing_since = None
         smoothed = self.smoother.add(metrics)
 
         if self.calibrating_until is not None:
@@ -183,16 +211,25 @@ class MainWindow(QMainWindow):
         if self.baseline is None:
             self._feed(Reading.NONE, smoothed)
             return
-        self._feed(self.classifier.classify(smoothed, self.baseline), smoothed)
+        self._feed(classify(smoothed, self.baseline), smoothed)
 
     # ---------- 판단 → 개입 ----------
     def _feed(self, reading: Reading, smoothed):
-        if self.paused or self.calibrating_until is not None or self.baseline is None or self.camera_error:
+        now = time.monotonic()
+        measuring = not (self.paused or self.calibrating_until is not None
+                         or self.baseline is None or self.camera_error)
+        if not measuring:
             self.monitor.reset()
             self.monitor.detected = reading is not Reading.NONE
         else:
-            self.monitor.update(reading, time.monotonic())
+            self.monitor.update(reading, now)
         self._sync_intervention()
+
+        sample = None
+        if measuring and reading is not Reading.NONE:
+            neck, face = deviations(smoothed, self.baseline)
+            sample = Sample(reading is Reading.GOOD, neck, face)
+        self.stats.update(now, sample, self.monitor.intervening, self.away and not self.paused)
         self._refresh(smoothed)
 
     def _sync_intervention(self):
@@ -201,6 +238,8 @@ class MainWindow(QMainWindow):
             self.active = True
             self.message_label.setText("")
             self.overlay.show_warning()
+            if self.floating.isVisible():
+                self.floating.raise_()   # 잠금 화면 위에서도 게이지가 보이게
             if config.INTERVENTION == "lock":
                 self.input_lock.lock()
             else:
@@ -246,7 +285,6 @@ class MainWindow(QMainWindow):
         self.baseline = Baseline(sum(s.neck_ratio for s in samples) / len(samples),
                                  sum(s.face_ratio for s in samples) / len(samples))
         config.save_baseline(self.baseline)
-        self.classifier.reset()
         self.monitor.reset()
         self.message_label.setText("기준 자세를 저장했습니다. 감시를 시작합니다.")
 
@@ -256,9 +294,28 @@ class MainWindow(QMainWindow):
         self.message_label.setText("감시를 일시정지했습니다." if self.paused else "감시를 재개했습니다.")
         self._feed(Reading.NONE, None)
 
+    def _toggle_floating(self):
+        if self.floating.isVisible():
+            self.floating.hide()
+        else:
+            self.floating.show_at_saved()
+        self.float_btn.setText("상시 게이지 숨기기" if self.floating.isVisible() else "상시 게이지 표시")
+
+    def _show_report(self):
+        summary = self.stats.summary(time.monotonic())
+        if summary["measured_sec"] < 1:
+            return   # 기준 미설정 등으로 측정한 적이 없으면 리포트 생략
+        try:
+            config.append_report(summary)
+        except OSError:
+            pass
+        QMessageBox.information(self, "오늘의 자세 리포트", format_report(summary))
+
     def closeEvent(self, e):
         self._stop_intervention()
         self.worker.stop()
+        self.floating.close()
+        self._show_report()
         super().closeEvent(e)
 
 

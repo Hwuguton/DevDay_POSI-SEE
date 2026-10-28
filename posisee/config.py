@@ -7,23 +7,31 @@ import json
 import os
 import sys
 from dataclasses import dataclass, asdict
+from datetime import datetime
 from pathlib import Path
 
 APP_NAME = "POSI-SEE"
 
 # 자세 판단 (PRD 6절 제안값)
-ENTER_DEVIATION = 0.15     # 기준 대비 나쁜 방향 15% 이상 → 나쁜 자세 진입
-EXIT_DEVIATION = 0.10      # 10% 이내로 돌아와야 정상 복귀
+CAUTION_DEVIATION = 0.10   # 기준 대비 나쁜 방향 10% 이상 → 주의 (WARN_DELAY 지속 시 개입)
+WARNING_DEVIATION = 0.15   # 15% 이상 → 경고 (SEVERE_DELAY 지속 시 개입). 10% 미만으로 돌아와야 정상
 SMOOTHING_FRAMES = 5       # 최근 N프레임 평균으로 판단
 MIN_VISIBILITY = 0.5       # 코·귀·어깨 visibility 최소값 (팀 테스트로 조정)
 MIN_SHOULDER_PX = 40       # 어깨 너비가 이보다 작으면 감지 실패
 
 # 지속 시간 (초)
-WARN_DELAY = 5.0           # 나쁜 자세 지속 → 개입
+WARN_DELAY = 5.0           # 주의 자세 지속 → 개입
+SEVERE_DELAY = 3.0         # 경고 자세 지속 → 개입
 RECOVER_TIME = 1.0         # 정상 연속 유지 → 개입 중지 / 타이머 초기화
 FAIL_RESET_TIME = 3.0      # 대기 중 감지 실패가 이보다 길면 타이머 초기화
 CALIBRATION_TIME = 3.0     # 기준 자세 측정 시간
 FRAME_TIMEOUT = 1.0        # 이 시간 동안 프레임이 없으면 웹캠 끊김으로 보고 감지 실패
+AWAY_TIME = 10.0           # 사람이 이 시간 이상 안 보이면 자리 비움 (리포트 측정에서 제외)
+
+# 게이지·점수
+GAUGE_MAX_DEVIATION = 0.20   # 게이지 오른쪽 끝 = 기준 대비 20% 벗어남
+SCORE_ZERO_DEVIATION = 0.40  # 기준 자세 100점, 40% 벗어나면 0점
+FLOATING_GAUGE = True        # 시작할 때 상시 게이지 표시 (처음엔 좌측 상단, 이후 옮긴 자리)
 
 # 화면 제어 방식: "lock" = 화면 잠금(Esc 외 모든 키보드·마우스 입력 차단), "scroll" = 강제 스크롤
 INTERVENTION = "lock"
@@ -74,3 +82,26 @@ def load_baseline() -> Baseline | None:
 
 def save_baseline(b: Baseline) -> None:
     baseline_file().write_text(json.dumps(asdict(b), indent=2), encoding="utf-8")
+
+
+def gauge_pos_file() -> Path:
+    return data_dir() / "gauge_pos.json"
+
+
+def load_gauge_pos() -> tuple[int, int] | None:
+    try:
+        data = json.loads(gauge_pos_file().read_text(encoding="utf-8"))
+        return int(data["x"]), int(data["y"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def save_gauge_pos(x: int, y: int) -> None:
+    gauge_pos_file().write_text(json.dumps({"x": x, "y": y}), encoding="utf-8")
+
+
+def append_report(summary: dict) -> None:
+    """종료 리포트를 reports.jsonl에 한 줄씩 쌓는다."""
+    line = json.dumps({"date": datetime.now().isoformat(timespec="seconds"), **summary}, ensure_ascii=False)
+    with (data_dir() / "reports.jsonl").open("a", encoding="utf-8") as f:
+        f.write(line + "\n")

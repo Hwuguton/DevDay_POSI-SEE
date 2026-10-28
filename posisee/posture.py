@@ -62,9 +62,10 @@ class Smoother:
 
 
 class Reading(Enum):
-    GOOD = "good"
-    BAD = "bad"
-    NONE = "none"   # 감지 실패
+    GOOD = "good"         # 정상: 10% 미만
+    CAUTION = "caution"   # 주의: 10% 이상 → WARN_DELAY(5초) 지속 시 개입
+    BAD = "bad"           # 경고: 15% 이상 → SEVERE_DELAY(3초) 지속 시 개입
+    NONE = "none"         # 감지 실패
 
 
 def deviations(m: Metrics, base: Baseline) -> tuple[float, float]:
@@ -74,43 +75,39 @@ def deviations(m: Metrics, base: Baseline) -> tuple[float, float]:
     return neck, face
 
 
-class Classifier:
-    """진입 15% / 복귀 10%로 분리된 히스테리시스 판정."""
-
-    def __init__(self, enter=config.ENTER_DEVIATION, exit_=config.EXIT_DEVIATION):
-        self.enter, self.exit = enter, exit_
-        self.bad = False
-
-    def reset(self):
-        self.bad = False
-
-    def classify(self, m: Metrics, base: Baseline) -> Reading:
-        worst = max(deviations(m, base))
-        if self.bad:
-            if worst <= self.exit:
-                self.bad = False
-        elif worst >= self.enter:
-            self.bad = True
-        return Reading.BAD if self.bad else Reading.GOOD
+def classify(m: Metrics, base: Baseline) -> Reading:
+    """게이지 구간과 같은 기준으로 판정. 경계 근처 깜빡임은 Monitor의 지속 시간 규칙이 흡수한다."""
+    worst = max(deviations(m, base))
+    if worst >= config.WARNING_DEVIATION:
+        return Reading.BAD
+    if worst >= config.CAUTION_DEVIATION:
+        return Reading.CAUTION
+    return Reading.GOOD
 
 
 class Phase(Enum):
     NORMAL = "정상"
-    SUSPECT = "의심"
+    SUSPECT = "주의"
     INTERVENING = "개입"
 
 
 class Monitor:
-    """PRD 6절 '지속 시간 및 상태 전이 규칙'의 구현."""
+    """PRD 6절 '지속 시간 및 상태 전이 규칙'의 구현.
 
-    def __init__(self, warn_delay=config.WARN_DELAY, recover=config.RECOVER_TIME,
-                 fail_reset=config.FAIL_RESET_TIME):
-        self.warn_delay, self.recover, self.fail_reset = warn_delay, recover, fail_reset
+    주의(10%~)가 warn_delay(5초), 또는 그중 경고(15%~)가 severe_delay(3초) 이어지면 개입한다.
+    """
+
+    def __init__(self, warn_delay=config.WARN_DELAY, severe_delay=config.SEVERE_DELAY,
+                 recover=config.RECOVER_TIME, fail_reset=config.FAIL_RESET_TIME):
+        self.warn_delay, self.severe_delay = warn_delay, severe_delay
+        self.recover, self.fail_reset = recover, fail_reset
         self.reset()
 
     def reset(self):
         self.phase = Phase.NORMAL
-        self.bad_elapsed = 0.0     # 나쁜 자세 타이머 (감지 실패 중엔 멈춤)
+        self.bad_elapsed = 0.0     # 주의 이상 자세 타이머 (감지 실패 중엔 멈춤)
+        self.severe_elapsed = 0.0  # 그중 경고 구간에 있던 시간
+        self.severe = False        # 마지막 판정이 경고 구간인지
         self.good_streak = 0.0     # 연속 정상 시간
         self.fail_streak = 0.0     # 연속 감지 실패 시간
         self.detected = True
@@ -120,10 +117,19 @@ class Monitor:
     def intervening(self) -> bool:
         return self.phase is Phase.INTERVENING
 
+    @property
+    def time_left(self) -> float:
+        """개입까지 남은 시간 (SUSPECT일 때 의미 있음)."""
+        left = self.warn_delay - self.bad_elapsed
+        if self.severe:
+            left = min(left, self.severe_delay - self.severe_elapsed)
+        return max(0.0, left)
+
     def update(self, reading: Reading, now: float) -> Phase:
         dt = 0.0 if self._last is None else max(0.0, now - self._last)
         self._last = now
         self.detected = reading is not Reading.NONE
+        self.severe = reading is Reading.BAD
 
         if reading is Reading.NONE:
             self.good_streak = 0.0
@@ -136,14 +142,17 @@ class Monitor:
 
         self.fail_streak = 0.0
 
-        if reading is Reading.BAD:
+        if reading in (Reading.CAUTION, Reading.BAD):
             self.good_streak = 0.0
             if self.phase is Phase.NORMAL:
                 self.phase = Phase.SUSPECT
-                self.bad_elapsed = 0.0
+                self.bad_elapsed = self.severe_elapsed = 0.0
             elif self.phase is Phase.SUSPECT:
                 self.bad_elapsed += dt
-            if self.phase is Phase.SUSPECT and self.bad_elapsed >= self.warn_delay:
+                if reading is Reading.BAD:
+                    self.severe_elapsed += dt
+            if self.phase is Phase.SUSPECT and (self.bad_elapsed >= self.warn_delay
+                                                or self.severe_elapsed >= self.severe_delay):
                 self.phase = Phase.INTERVENING
             return self.phase
 
@@ -159,5 +168,5 @@ class Monitor:
 
     def _to_normal(self):
         self.phase = Phase.NORMAL
-        self.bad_elapsed = 0.0
+        self.bad_elapsed = self.severe_elapsed = 0.0
         self.good_streak = 0.0

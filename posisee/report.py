@@ -1,0 +1,105 @@
+"""세션 자세 기록과 종료 시 리포트. 순수 로직이라 시간(now)을 주입해 단위 테스트할 수 있다."""
+from dataclasses import dataclass
+
+from . import config
+
+CAUSES = {"neck": "고개 숙임", "face": "모니터에 가까움"}
+MAX_STEP = 1.0   # 업데이트 간격이 이보다 길면 잘라서 센다(일시정지·끊김 직후 몰아서 세지 않도록)
+
+
+def score(worst: float) -> int:
+    """기준 자세 = 100점, 나쁜 방향으로 벗어난 만큼 감점."""
+    w = min(max(worst, 0.0) / config.SCORE_ZERO_DEVIATION, 1.0)
+    return round(100 * (1 - w))
+
+
+def zone(worst: float) -> str:
+    """게이지·판정 구간: 10% 미만 = 정상, 15% 미만 = 주의, 그 이상 = 경고."""
+    if worst < config.CAUTION_DEVIATION:
+        return "good"
+    if worst < config.WARNING_DEVIATION:
+        return "warn"
+    return "bad"
+
+
+@dataclass
+class Sample:
+    good: bool      # 판정(히스테리시스) 결과
+    neck: float     # 고개 숙임 정도 (deviations의 neck)
+    face: float     # 모니터에 가까워진 정도 (deviations의 face)
+
+
+class SessionStats:
+    """감시 중인 시간만 세어 '얼마나 바르게 앉아 있었는지'를 기록한다."""
+
+    def __init__(self, start: float):
+        self.start = start
+        self._last = start
+        self.measured = 0.0          # 자세를 판정한 시간
+        self.good = 0.0              # 그중 바른 자세 시간
+        self.cause = {k: 0.0 for k in CAUSES}
+        self.score_time = 0.0        # 점수 × 시간 (평균 점수용)
+        self.away = 0.0              # 자리 비움 시간
+        self.warnings = 0
+        self.upright_runs: list[float] = []   # 바르게 앉은 뒤 경고까지 걸린 시간들
+        self._run = 0.0
+        self._intervening = False
+
+    def update(self, now: float, sample: Sample | None, intervening: bool, away: bool):
+        dt = min(max(0.0, now - self._last), MAX_STEP)
+        self._last = now
+        if away:
+            self.away += dt
+        if sample is not None:
+            self.measured += dt
+            self.score_time += score(max(sample.neck, sample.face)) * dt
+            if sample.good:
+                self.good += dt
+            else:
+                self.cause["neck" if sample.neck >= sample.face else "face"] += dt
+            if not intervening:
+                self._run += dt
+        if intervening and not self._intervening:
+            self.warnings += 1
+            self.upright_runs.append(self._run)
+            self._run = 0.0
+        self._intervening = intervening
+
+    def summary(self, now: float) -> dict:
+        bad = self.measured - self.good
+        return {
+            "session_sec": round(now - self.start),
+            "measured_sec": round(self.measured),
+            "good_pct": round(self.good / self.measured * 100) if self.measured else None,
+            "avg_score": round(self.score_time / self.measured) if self.measured else None,
+            "warnings": self.warnings,
+            "causes_pct": {CAUSES[k]: round(v / bad * 100) for k, v in self.cause.items()} if bad > 0 else {},
+            "avg_upright_sec": (round(sum(self.upright_runs) / len(self.upright_runs))
+                                if self.upright_runs else None),
+            "away_sec": round(self.away),
+        }
+
+
+def format_duration(sec: float) -> str:
+    sec = int(round(sec))
+    h, rem = divmod(sec, 3600)
+    m, s = divmod(rem, 60)
+    if h:
+        return f"{h}시간 {m}분"
+    if m:
+        return f"{m}분 {s}초" if s else f"{m}분"
+    return f"{s}초"
+
+
+def format_report(s: dict) -> str:
+    causes = " · ".join(f"{k} {v}%" for k, v in sorted(s["causes_pct"].items(), key=lambda kv: -kv[1]))
+    upright = format_duration(s["avg_upright_sec"]) if s["avg_upright_sec"] is not None else "경고 없음"
+    lines = [
+        f"바른 자세 유지율: {s['good_pct']}%" if s["good_pct"] is not None else "바른 자세 유지율: -",
+        f"평균 자세 점수: {s['avg_score']}점" if s["avg_score"] is not None else "평균 자세 점수: -",
+        f"경고 횟수: {s['warnings']}회",
+        f"자세가 무너진 원인: {causes or '없음'}",
+        f"자세가 무너지기까지 평균: {upright}",
+        f"측정 시간: {format_duration(s['measured_sec'])} (자리 비움 {format_duration(s['away_sec'])})",
+    ]
+    return "\n".join(lines)
