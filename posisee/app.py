@@ -2,17 +2,18 @@
 import sys
 import time
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QFont, QImage, QPixmap
-from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
-                               QVBoxLayout, QWidget)
+from PySide6.QtCore import QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPixmap
+from PySide6.QtWidgets import (QApplication, QComboBox, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
+                               QPushButton, QVBoxLayout, QWidget)
 
 from . import config, winctl
 from .camera import CameraWorker
 from .config import Baseline
 from .gauge import COLORS, FloatingGauge, PostureGauge
 from .overlay import WarningOverlay
-from .posture import Monitor, Phase, Reading, Smoother, classify, deviations
+from .posture import (Changes, ChinRest, Classifier, Monitor, Phase, Presence, Reading, Smoother, Thresholds,
+                      average, changes, nodding)
 from .report import Sample, SessionStats, format_duration, format_report
 
 
@@ -27,8 +28,16 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("POSI-SEE")
 
         self.baseline: Baseline | None = config.load_baseline()
+        self.auto_calibrate = self.baseline is None   # 최초 실행: 사람이 보이면 바로 기준 측정
+        self.sensitivity = config.load_sensitivity()
+        self.thresholds = Thresholds.for_level(self.sensitivity)
+        self.classifier = Classifier(self.thresholds)
         self.smoother = Smoother()
         self.monitor = Monitor()
+        self.last_changes: Changes | None = None   # 미리보기·게이지 표시용 (기준 대비 변화율)
+        self.last_smoothed = None
+        self.chin = ChinRest()
+        self.chin_ratio: float | None = None       # 손-턱 거리 ÷ 어깨 폭 (테스트 표시용)
         self.overlay = WarningOverlay()
         self.paused = False
         self.calibrating_until: float | None = None
@@ -38,7 +47,7 @@ class MainWindow(QMainWindow):
         self.active = False   # 개입(경고 + 화면 제어) 실행 중
         self.last_frame = time.monotonic()
         self.camera_error: str | None = None
-        self.missing_since: float | None = None   # 사람이 안 보이기 시작한 시각
+        self.presence = Presence()
         self.stats = SessionStats(time.monotonic())
         self.floating = FloatingGauge()
 
@@ -64,7 +73,7 @@ class MainWindow(QMainWindow):
         self.worker.error.connect(self._on_camera_error)
         self.worker.start()
 
-        self._refresh(None)
+        self._refresh()
 
     # ---------- UI ----------
     def _build_ui(self):
@@ -84,6 +93,16 @@ class MainWindow(QMainWindow):
         status_row.addWidget(QLabel("화면 잠금" if config.INTERVENTION == "lock" else "강제 스크롤"))
         status_row.addWidget(self.scroll_label)
         status_row.addStretch()
+
+        self.sens_combo = QComboBox()
+        for key, label in config.SENSITIVITY_LABELS.items():
+            face, neck, tilt = config.SENSITIVITY[key]
+            self.sens_combo.addItem(f"{label} (A {face:.0%} / B {neck:.0%} / D {tilt:.2f})", key)
+        self.sens_combo.setCurrentIndex(self.sens_combo.findData(self.sensitivity))
+        self.sens_combo.currentIndexChanged.connect(self._change_sensitivity)
+        self.sens_combo.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        status_row.addWidget(QLabel("민감도"))
+        status_row.addWidget(self.sens_combo)
 
         self.gauge = PostureGauge()
         self.message_label = QLabel()
@@ -119,7 +138,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(w)
         self.setFont(QFont("Malgun Gothic", 10))
 
-    def _refresh(self, smoothed):
+    def _refresh(self):
         m = self.monitor
         if self.camera_error:
             badge(self.posture_label, "감지 실패", COLORS["idle"])
@@ -135,10 +154,10 @@ class MainWindow(QMainWindow):
             badge(self.posture_label, "감지 실패", COLORS["idle"])
         elif m.phase is Phase.INTERVENING:
             badge(self.posture_label, "잠금" if config.INTERVENTION == "lock" else "개입", COLORS["bad"])
-        elif m.phase is Phase.SUSPECT and m.severe:
-            badge(self.posture_label, f"경고 ({m.time_left:.1f}초 뒤 잠금)", COLORS["bad"])
+        elif m.phase is Phase.SUSPECT and self.chin.touching:
+            badge(self.posture_label, f"턱 괴기 ({m.time_left:.1f}초 뒤 잠금)", COLORS["warn"])
         elif m.phase is Phase.SUSPECT:
-            badge(self.posture_label, f"주의 ({m.time_left:.1f}초 뒤 잠금)", COLORS["warn"])
+            badge(self.posture_label, f"나쁜 자세 ({m.time_left:.1f}초 뒤 잠금)", COLORS["warn"])
         else:
             badge(self.posture_label, "정상", COLORS["good"])
 
@@ -150,11 +169,11 @@ class MainWindow(QMainWindow):
             badge(self.scroll_label, "대기", COLORS["idle"])
 
         gauges = (self.gauge, self.floating.gauge)
-        if (smoothed is not None and self.baseline is not None and not self.paused
-                and self.calibrating_until is None):
-            worst = max(deviations(smoothed, self.baseline))
+        c = self.last_changes
+        if c is not None and not self.paused:
+            note = "고개 숙임" if nodding(c) else ""
             for g in gauges:
-                g.set_value(worst)
+                g.set_value(max(self.thresholds.severity(c)), note)
         else:
             for g in gauges:
                 g.set_idle(self.posture_label.text())
@@ -166,8 +185,64 @@ class MainWindow(QMainWindow):
 
     # ---------- 입력 ----------
     def _on_frame(self, img: QImage):
-        self.preview.setPixmap(QPixmap.fromImage(img).scaled(
-            self.preview.size(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+        pix = QPixmap.fromImage(img).scaled(
+            self.preview.size(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        if config.SHOW_READOUT:
+            self._draw_readout(pix)
+        self.preview.setPixmap(pix)
+
+    def _draw_readout(self, pix: QPixmap):
+        """테스트용: 미리보기 위에 A·B·C·D 현재값, 기준 대비 변화율, 손-턱 거리, 상태를 표시."""
+        if self.camera_error:
+            state, color = "감지 실패", COLORS["idle"]
+        elif self.chin.touching:
+            state, color = "턱 괴기", COLORS["bad"]
+        elif self.last_smoothed is None:
+            state, color = "감지 실패", COLORS["idle"]
+        elif self.classifier.bad:
+            state, color = "나쁜 자세", COLORS["bad"]
+        else:
+            state, color = "정상", COLORS["good"]
+
+        cur, base, c, th = self.last_smoothed, self.baseline, self.last_changes, self.thresholds
+        lines = []
+        if cur is not None:
+            rows = (("A 얼굴", cur.face_ratio, "face_ratio", "face", f"≥{th.face:+.0%}"),
+                    ("B 목  ", cur.neck_ratio, "neck_ratio", "neck", f"≤{-th.neck:+.0%}"),
+                    ("C 숙임", cur.nod_ratio, "nod_ratio", "nod", f"≥{config.NOD_DEVIATION:+.0%} 메시지"))
+            for name, value, base_attr, rate_attr, limit in rows:
+                text = f"{name} {value:.3f}"
+                if c is not None:
+                    text += f" / 기준 {getattr(base, base_attr):.3f}  {getattr(c, rate_attr):+6.1%}  ({limit})"
+                lines.append(text)
+            text = f"D 기울기 {cur.tilt_ratio:+.3f}"
+            if c is not None:
+                text += f" / 기준 {base.tilt_ratio:+.3f}  차이 {c.tilt:+.3f}  (±{th.tilt:.2f})"
+            lines.append(text)
+        if self.chin_ratio is None:
+            lines.append("손-턱 거리  -  (턱을 받치는 손 없음)")
+        else:
+            lines.append(f"손-턱 거리 {self.chin_ratio:.2f}  (<{config.CHIN_TOUCH_RATIO:.2f} 턱 괴기 / "
+                         f"≥{config.CHIN_RELEASE_RATIO:.2f} 해제)")
+
+        p = QPainter(pix)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setFont(QFont("Consolas", 9))
+        box = QRectF(6, 6, pix.width() - 12, 28 + 16 * len(lines))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(0, 0, 0, 150))
+        p.drawRoundedRect(box, 6, 6)
+        p.setBrush(QColor(color))
+        p.drawRoundedRect(QRectF(12, 11, 80, 18), 5, 5)
+        p.setPen(Qt.GlobalColor.white)
+        p.drawText(QRectF(12, 11, 80, 18), Qt.AlignmentFlag.AlignCenter, state)
+        if c is not None and nodding(c):
+            p.setPen(QColor(COLORS["warn"]))
+            p.drawText(QRectF(100, 11, 200, 18), Qt.AlignmentFlag.AlignVCenter, "고개 숙임")
+        p.setPen(Qt.GlobalColor.white)
+        for i, text in enumerate(lines):
+            p.drawText(QRectF(12, 32 + 16 * i, box.width() - 12, 16), Qt.AlignmentFlag.AlignVCenter, text)
+        p.end()
 
     def _on_camera_error(self, msg: str):
         self.camera_error = msg
@@ -175,33 +250,51 @@ class MainWindow(QMainWindow):
 
     @property
     def away(self) -> bool:
-        return (self.missing_since is not None
-                and time.monotonic() - self.missing_since >= config.AWAY_TIME)
+        return self.presence.away(time.monotonic())
 
-    def _mark_missing(self, now: float):
-        if self.missing_since is None:
-            self.missing_since = now
+    def _end_away(self):
+        # 자리 비움으로 판정되기 전 AWAY_TIME 동안은 기록되지 않았으니 여기서 더한다.
+        if self.away:
+            self.stats.away += config.AWAY_TIME
+        self.presence.clear()
 
     def _check_frames(self):
         now = time.monotonic()
         if now - self.last_frame > config.FRAME_TIMEOUT:
-            self._mark_missing(now)
+            self.presence.missing(now)
             self.smoother.reset()
+            self.chin.reset()
+            self.chin_ratio = None
             self._feed(Reading.NONE, None)   # 웹캠 끊김 → 반드시 개입 중지
 
-    def _on_metrics(self, metrics):
+    def _on_metrics(self, obs):
+        metrics, self.chin_ratio = obs
         now = time.monotonic()
         self.last_frame = now
-        if metrics is None:
-            self._mark_missing(now)
+        # 턱 괴기를 감지 실패보다 먼저 판단: 손이 얼굴을 가려 눈·입이 안 보여도 실패로 보지 않는다.
+        touching = self.chin.update(self.chin_ratio)
+        if metrics is None and not touching:
+            self.presence.missing(now)
+            self.smoother.reset()
+            self._feed(Reading.NONE, None)
+            return
+        if not self.presence.seen(now):   # 오래 비운 뒤 잠깐 잡힌 프레임: 아직 돌아온 게 아님
             self.smoother.reset()
             self._feed(Reading.NONE, None)
             return
         if self.away:
             self.message_label.setText(
-                f"돌아오셨네요. (자리 비움 {format_duration(now - self.missing_since)})")
-        self.missing_since = None
+                f"돌아오셨네요. (자리 비움 {format_duration(now - self.presence.missing_since)})")
+        self._end_away()
+        if touching:
+            self.smoother.reset()   # 가려진 동안의 지표는 버리고, 손을 떼면 새로 평균
+            self._feed(Reading.BAD, None)   # 턱 괴기 = 나쁜 자세 (A·B·C·D 판단은 하지 않음)
+            return
         smoothed = self.smoother.add(metrics)
+
+        if self.auto_calibrate and self.calibrating_until is None:
+            self.auto_calibrate = False
+            self._start_calibration()
 
         if self.calibrating_until is not None:
             self.calib_samples.append(metrics)
@@ -211,13 +304,17 @@ class MainWindow(QMainWindow):
         if self.baseline is None:
             self._feed(Reading.NONE, smoothed)
             return
-        self._feed(classify(smoothed, self.baseline), smoothed)
+        self._feed(self.classifier.classify(changes(smoothed, self.baseline)), smoothed)
 
     # ---------- 판단 → 개입 ----------
+    @property
+    def measuring(self) -> bool:
+        return not (self.paused or self.calibrating_until is not None
+                    or self.baseline is None or self.camera_error)
+
     def _feed(self, reading: Reading, smoothed):
         now = time.monotonic()
-        measuring = not (self.paused or self.calibrating_until is not None
-                         or self.baseline is None or self.camera_error)
+        measuring = self.measuring
         if not measuring:
             self.monitor.reset()
             self.monitor.detected = reading is not Reading.NONE
@@ -225,12 +322,33 @@ class MainWindow(QMainWindow):
             self.monitor.update(reading, now)
         self._sync_intervention()
 
+        self.last_smoothed = smoothed
+        self.last_changes = (changes(smoothed, self.baseline)
+                             if smoothed is not None and self.baseline is not None
+                             and self.calibrating_until is None else None)
         sample = None
-        if measuring and reading is not Reading.NONE:
-            neck, face = deviations(smoothed, self.baseline)
-            sample = Sample(reading is Reading.GOOD, neck, face)
+        if measuring and self.chin.touching:
+            sample = Sample(good=False, neck=0.0, face=0.0, chin=True)
+        elif measuring and reading is not Reading.NONE:
+            face, neck, tilt = self.thresholds.severity(self.last_changes)
+            sample = Sample(good=reading is Reading.GOOD, neck=neck, face=face, tilt=tilt)
         self.stats.update(now, sample, self.monitor.intervening, self.away and not self.paused)
-        self._refresh(smoothed)
+        self._show_hint()
+        self._refresh()
+
+    CHIN_MESSAGE = "턱을 괴지 마세요."
+    NOD_MESSAGE = "고개가 숙여졌어요. 고개를 들어 화면을 바라보세요."
+
+    def _show_hint(self):
+        """턱 괴기·고개 숙임 안내. 고개 숙임(개입 없음)은 다른 안내 문구를 덮어쓰지 않는다."""
+        current = self.message_label.text()
+        if self.chin.touching and not self.paused:
+            self.message_label.setText(self.CHIN_MESSAGE)
+        elif self.last_changes is not None and not self.paused and nodding(self.last_changes):
+            if not current or current == self.CHIN_MESSAGE:
+                self.message_label.setText(self.NOD_MESSAGE)
+        elif current in (self.CHIN_MESSAGE, self.NOD_MESSAGE):
+            self.message_label.setText("")
 
     def _sync_intervention(self):
         want = self.monitor.intervening
@@ -265,7 +383,7 @@ class MainWindow(QMainWindow):
             self.monitor.reset()   # 타이머 0 → 다시 대기 시간만큼 나빠야 재개입
             self._stop_intervention()
             self.message_label.setText("Esc 긴급 정지: 개입을 멈췄습니다.")
-            self._refresh(None)
+            self._refresh()
 
     # ---------- 버튼 ----------
     def _start_calibration(self):
@@ -282,9 +400,9 @@ class MainWindow(QMainWindow):
         if len(samples) < 10:
             self.message_label.setText("측정 실패: 얼굴과 양 어깨가 화면에 보이게 앉은 뒤 다시 시도하세요.")
             return
-        self.baseline = Baseline(sum(s.neck_ratio for s in samples) / len(samples),
-                                 sum(s.face_ratio for s in samples) / len(samples))
+        self.baseline = average(samples)
         config.save_baseline(self.baseline)
+        self.classifier.reset()
         self.monitor.reset()
         self.message_label.setText("기준 자세를 저장했습니다. 감시를 시작합니다.")
 
@@ -294,6 +412,17 @@ class MainWindow(QMainWindow):
         self.message_label.setText("감시를 일시정지했습니다." if self.paused else "감시를 재개했습니다.")
         self._feed(Reading.NONE, None)
 
+    def _change_sensitivity(self):
+        self.sensitivity = self.sens_combo.currentData()
+        self.thresholds = Thresholds.for_level(self.sensitivity)
+        self.classifier = Classifier(self.thresholds)
+        self.monitor.reset()
+        try:
+            config.save_sensitivity(self.sensitivity)
+        except OSError:
+            pass
+        self.message_label.setText(f"민감도: {config.SENSITIVITY_LABELS[self.sensitivity]}")
+
     def _toggle_floating(self):
         if self.floating.isVisible():
             self.floating.hide()
@@ -302,6 +431,7 @@ class MainWindow(QMainWindow):
         self.float_btn.setText("상시 게이지 숨기기" if self.floating.isVisible() else "상시 게이지 표시")
 
     def _show_report(self):
+        self._end_away()
         summary = self.stats.summary(time.monotonic())
         if summary["measured_sec"] < 1:
             return   # 기준 미설정 등으로 측정한 적이 없으면 리포트 생략

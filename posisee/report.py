@@ -3,21 +3,21 @@ from dataclasses import dataclass
 
 from . import config
 
-CAUSES = {"neck": "고개 숙임", "face": "모니터에 가까움"}
+CAUSES = {"neck": "구부정함", "face": "머리가 앞으로 나옴", "tilt": "한쪽으로 기울어짐", "chin": "턱 괴기"}
 MAX_STEP = 1.0   # 업데이트 간격이 이보다 길면 잘라서 센다(일시정지·끊김 직후 몰아서 세지 않도록)
 
 
-def score(worst: float) -> int:
-    """기준 자세 = 100점, 나쁜 방향으로 벗어난 만큼 감점."""
-    w = min(max(worst, 0.0) / config.SCORE_ZERO_DEVIATION, 1.0)
+def score(severity: float) -> int:
+    """기준 자세 = 100점, 나쁜 방향으로 벗어난 만큼 감점. severity = 변화율 ÷ 진입 기준."""
+    w = min(max(severity, 0.0) / config.SCORE_ZERO_SEVERITY, 1.0)
     return round(100 * (1 - w))
 
 
-def zone(worst: float) -> str:
-    """게이지·판정 구간: 10% 미만 = 정상, 15% 미만 = 주의, 그 이상 = 경고."""
-    if worst < config.CAUTION_DEVIATION:
+def zone(severity: float) -> str:
+    """게이지 구간: 진입 기준의 절반 미만 = 정상, 진입 기준 미만 = 주의, 그 이상 = 나쁜 자세."""
+    if severity < 0.5:
         return "good"
-    if worst < config.WARNING_DEVIATION:
+    if severity < 1.0:
         return "warn"
     return "bad"
 
@@ -25,8 +25,10 @@ def zone(worst: float) -> str:
 @dataclass
 class Sample:
     good: bool      # 판정(히스테리시스) 결과
-    neck: float     # 고개 숙임 정도 (deviations의 neck)
-    face: float     # 모니터에 가까워진 정도 (deviations의 face)
+    neck: float     # B 심각도 (구부정함, Thresholds.severity)
+    face: float     # A 심각도 (머리가 앞으로 나옴)
+    tilt: float = 0.0   # D 심각도 (한쪽으로 기울어짐)
+    chin: bool = False  # 턱 괴기 (이때는 A·B·D를 판단하지 않는다)
 
 
 class SessionStats:
@@ -52,11 +54,15 @@ class SessionStats:
             self.away += dt
         if sample is not None:
             self.measured += dt
-            self.score_time += score(max(sample.neck, sample.face)) * dt
+            worst = 1.0 if sample.chin else max(sample.neck, sample.face, sample.tilt)   # 턱 괴기 = 진입 기준
+            self.score_time += score(worst) * dt
             if sample.good:
                 self.good += dt
+            elif sample.chin:
+                self.cause["chin"] += dt
             else:
-                self.cause["neck" if sample.neck >= sample.face else "face"] += dt
+                sev = {"neck": sample.neck, "face": sample.face, "tilt": sample.tilt}
+                self.cause[max(sev, key=sev.get)] += dt
             if not intervening:
                 self._run += dt
         if intervening and not self._intervening:
@@ -92,7 +98,7 @@ def format_duration(sec: float) -> str:
 
 
 def format_report(s: dict) -> str:
-    causes = " · ".join(f"{k} {v}%" for k, v in sorted(s["causes_pct"].items(), key=lambda kv: -kv[1]))
+    causes = " · ".join(f"{k} {v}%" for k, v in sorted(s["causes_pct"].items(), key=lambda kv: -kv[1]) if v)
     upright = format_duration(s["avg_upright_sec"]) if s["avg_upright_sec"] is not None else "경고 없음"
     lines = [
         f"바른 자세 유지율: {s['good_pct']}%" if s["good_pct"] is not None else "바른 자세 유지율: -",

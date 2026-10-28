@@ -7,25 +7,28 @@ from . import config
 from .report import score, zone
 
 COLORS = {"good": "#2e7d32", "warn": "#f9a825", "bad": "#e53935", "idle": "#757575"}
-ZONE_TEXT = {"good": "정상", "warn": "주의", "bad": "경고"}
+ZONE_TEXT = {"good": "정상", "warn": "주의", "bad": "나쁜 자세"}
 
 
 class PostureGauge(QWidget):
     def __init__(self, parent=None, dark=False):
         super().__init__(parent)
         self.dark = dark
-        self._worst: float | None = None   # None = 판정 없음(회색 게이지 + 상태 문장)
+        self._worst: float | None = None   # 심각도. None = 판정 없음(회색 게이지 + 상태 문장)
         self._text = ""
+        self._note = ""                    # 오른쪽에 붙는 보조 경고 (고개 숙임)
         self.setMinimumSize(220, 50)
 
-    def set_value(self, worst: float):
+    def set_value(self, worst: float, note: str = ""):
         self._worst = max(0.0, worst)
         self._text = f"{ZONE_TEXT[zone(self._worst)]} · {score(self._worst)}점"
+        self._note = note
         self.update()
 
     def set_idle(self, text: str):
         self._worst = None
         self._text = text
+        self._note = ""
         self.update()
 
     def paintEvent(self, _):
@@ -38,11 +41,13 @@ class PostureGauge(QWidget):
         p.setPen(fg)
         p.setFont(QFont("Malgun Gothic", 10, QFont.Weight.Bold))
         p.drawText(QRectF(0, 0, w, 20), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self._text)
+        if self._note:
+            p.setPen(QColor(COLORS["warn"]))
+            p.drawText(QRectF(0, 0, w, 20), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, self._note)
 
-        # 구간 경계는 판정 기준(주의 10% / 경고 15%)과 같다.
+        # 구간 경계: 진입 기준의 절반 / 진입 기준 (report.zone과 같다)
         bar = QRectF(0, 24, w, 14)
-        edges = [0.0, config.CAUTION_DEVIATION / config.GAUGE_MAX_DEVIATION,
-                 config.WARNING_DEVIATION / config.GAUGE_MAX_DEVIATION, 1.0]
+        edges = [0.0, 0.5 / config.GAUGE_MAX_SEVERITY, 1.0 / config.GAUGE_MAX_SEVERITY, 1.0]
         p.setFont(QFont("Malgun Gothic", 7))
         for a, b, key in zip(edges, edges[1:], ("good", "warn", "bad")):
             seg = QRectF(a * w, bar.top(), (b - a) * w, bar.height())
@@ -54,7 +59,7 @@ class PostureGauge(QWidget):
             p.drawText(seg, Qt.AlignmentFlag.AlignCenter, ZONE_TEXT[key])
 
         if not idle:
-            x = min(max(min(self._worst / config.GAUGE_MAX_DEVIATION, 1.0) * w, 5), w - 5)
+            x = min(max(min(self._worst / config.GAUGE_MAX_SEVERITY, 1.0) * w, 5), w - 5)
             p.setPen(QPen(fg, 2))
             p.drawLine(QPointF(x, bar.top() - 2), QPointF(x, bar.bottom()))
             p.setPen(Qt.PenStyle.NoPen)

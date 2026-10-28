@@ -3,8 +3,8 @@ import unittest
 from posisee.report import Sample, SessionStats, format_duration, format_report, score, zone
 
 GOOD = Sample(True, 0.0, 0.0)
-NECK = Sample(False, 0.2, 0.05)   # 고개 숙임
-FACE = Sample(False, 0.05, 0.2)   # 모니터에 가까움
+NECK = Sample(False, 1.2, 0.3)    # 구부정함 (B 심각도가 큼)
+FACE = Sample(False, 0.3, 1.2)    # 머리가 앞으로 나옴 (A 심각도가 큼)
 
 
 def feed(stats, samples, start, step=1.0, intervening=False, away=False):
@@ -19,13 +19,13 @@ class ScoreTest(unittest.TestCase):
     def test_score(self):
         self.assertEqual(score(0.0), 100)
         self.assertEqual(score(-0.1), 100)   # 기준보다 좋으면 만점
-        self.assertEqual(score(0.2), 50)
-        self.assertEqual(score(1.0), 0)
+        self.assertEqual(score(1.0), 50)     # 진입 기준 = 50점
+        self.assertEqual(score(3.0), 0)
 
     def test_zone(self):
-        self.assertEqual(zone(0.05), "good")
-        self.assertEqual(zone(0.12), "warn")
-        self.assertEqual(zone(0.15), "bad")
+        self.assertEqual(zone(0.4), "good")
+        self.assertEqual(zone(0.8), "warn")
+        self.assertEqual(zone(1.0), "bad")
 
 
 class SessionStatsTest(unittest.TestCase):
@@ -36,7 +36,22 @@ class SessionStatsTest(unittest.TestCase):
         feed(s, [FACE] * 1, t)
         r = s.summary(10.0)
         self.assertEqual(r["good_pct"], 60)
-        self.assertEqual(r["causes_pct"], {"고개 숙임": 75, "모니터에 가까움": 25})
+        self.assertEqual(r["causes_pct"], {"구부정함": 75, "머리가 앞으로 나옴": 25, "한쪽으로 기울어짐": 0,
+                                           "턱 괴기": 0})
+
+    def test_chin_rest_cause_and_score(self):
+        s = SessionStats(0.0)
+        t = feed(s, [GOOD] * 2, 0.0)
+        feed(s, [Sample(False, 0.0, 0.0, chin=True)] * 2, t)
+        r = s.summary(4.0)
+        self.assertEqual(r["causes_pct"]["턱 괴기"], 100)
+        self.assertEqual(r["avg_score"], 75)          # 100점 2초 + 50점 2초
+        self.assertIn("턱 괴기 100%", format_report(r))
+
+    def test_tilt_cause(self):
+        s = SessionStats(0.0)
+        feed(s, [Sample(False, 0.2, 0.3, tilt=1.5)] * 2, 0.0)
+        self.assertEqual(s.summary(2.0)["causes_pct"]["한쪽으로 기울어짐"], 100)
 
     def test_warnings_and_time_until_collapse(self):
         s = SessionStats(0.0)

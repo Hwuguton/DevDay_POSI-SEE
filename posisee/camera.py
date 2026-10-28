@@ -12,12 +12,12 @@ from PySide6.QtCore import QThread, Signal
 from PySide6.QtGui import QImage
 
 from . import config
-from .posture import KEYPOINTS, compute_metrics
+from .posture import DRAW_POINTS, compute_chin_ratio, compute_metrics
 
 
 class CameraWorker(QThread):
     frame_ready = Signal(QImage)
-    metrics_ready = Signal(object)   # Metrics | None(감지 실패)
+    metrics_ready = Signal(object)   # (Metrics | None(감지 실패), 손-턱 거리 비율 | None)
     error = Signal(str)
 
     def __init__(self, parent=None):
@@ -77,11 +77,13 @@ class CameraWorker(QThread):
                 result = landmarker.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), ts)
 
                 landmarks = result.pose_landmarks[0] if result.pose_landmarks else None
-                self.metrics_ready.emit(compute_metrics(landmarks, w, h))
+                self.metrics_ready.emit((compute_metrics(landmarks, w, h), compute_chin_ratio(landmarks, w, h)))
 
                 if landmarks is not None:
-                    for i in KEYPOINTS:
+                    for i in DRAW_POINTS:
                         lm = landmarks[i]
+                        if (getattr(lm, "visibility", 1.0) or 0.0) < config.MIN_VISIBILITY:
+                            continue
                         cv2.circle(rgb, (int(lm.x * w), int(lm.y * h)), 5, (0, 200, 120), -1)
                 img = QImage(rgb.data, w, h, rgb.strides[0], QImage.Format.Format_RGB888).copy()
                 self.frame_ready.emit(img)
