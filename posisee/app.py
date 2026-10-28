@@ -1,6 +1,10 @@
 """메인 창과 감시 흐름(입력 → 판정 → 지속 시간 → 개입 → 회복)."""
 import sys
 import time
+import ctypes
+
+from PySide6.QtGui import QIcon
+from posisee.config import resource_path
 
 from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPixmap
@@ -26,6 +30,8 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("POSI-SEE")
+        self.setWindowIcon(
+            QIcon(str(resource_path("assets/posisee.ico"))))
 
         self.baseline: Baseline | None = config.load_baseline()
         self.auto_calibrate = self.baseline is None   # 최초 실행: 사람이 보이면 바로 기준 측정
@@ -450,7 +456,19 @@ class MainWindow(QMainWindow):
 
 
 def main():
+    if sys.platform == "win32":
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+            "DevDay.POSISEE.Application"
+        )
+
     app = QApplication(sys.argv)
-    win = MainWindow()
-    win.show()
+
+    app.setWindowIcon(
+        QIcon(str(resource_path("assets/posisee.ico")))
+    )
+
+    window = MainWindow()
+    window.show()
+
     sys.exit(app.exec())
+    
