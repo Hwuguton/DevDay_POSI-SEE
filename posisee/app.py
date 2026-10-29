@@ -64,6 +64,9 @@ class MainWindow(QMainWindow):
         self.scroll_timer = QTimer(self, interval=config.SCROLL_INTERVAL_MS)
         self.scroll_timer.timeout.connect(self._do_scroll)
 
+        self.rearm_timer = QTimer(self, interval=1000)   # Windows가 조용히 푼 훅 다시 걸기
+        self.rearm_timer.timeout.connect(self.input_lock.rearm)
+
         winctl.esc_pressed()  # 시작 전 눌린 기록 비우기
         self.esc_timer = QTimer(self, interval=30)
         self.esc_timer.timeout.connect(self._check_esc)
@@ -366,6 +369,7 @@ class MainWindow(QMainWindow):
                 self.floating.raise_()   # 잠금 화면 위에서도 게이지가 보이게
             if config.INTERVENTION == "lock":
                 self.input_lock.lock()
+                self.rearm_timer.start()
             else:
                 self.target = winctl.foreground_target()
                 self.scroll_timer.start()
@@ -375,6 +379,7 @@ class MainWindow(QMainWindow):
 
     def _stop_intervention(self):
         self.active = False
+        self.rearm_timer.stop()
         self.input_lock.unlock()
         self.scroll_timer.stop()
         self.overlay.hide()

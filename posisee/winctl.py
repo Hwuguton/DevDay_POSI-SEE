@@ -114,6 +114,23 @@ class InputLock:
         self._kb_hook, self._ms_hook = kb, ms
         return True
 
+    def rearm(self):
+        """훅을 새로 걸고 이전 훅을 푼다.
+
+        콜백이 LowLevelHooksTimeout보다 늦으면(카메라 처리로 GIL이 바쁠 때) Windows가 훅을
+        알리지 않고 제거해 입력이 새어 나간다. 잠금 중 주기적으로 호출해 다시 건다.
+        """
+        if not self.locked:
+            return
+        old = (self._kb_hook, self._ms_hook)
+        self._kb_hook = self._ms_hook = None
+        if not self.lock():
+            self._kb_hook, self._ms_hook = old   # 새로 걸지 못하면 기존 훅 유지
+            return
+        for h in old:
+            if h:
+                user32.UnhookWindowsHookEx(h)
+
     def unlock(self):
         for h in (self._kb_hook, self._ms_hook):
             if h:
