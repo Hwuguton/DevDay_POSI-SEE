@@ -2,7 +2,7 @@
 from datetime import datetime
 
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
@@ -55,56 +55,6 @@ class RatioRing(QWidget):
         p.drawText(QRectF(0, 145, 230, 35), Qt.AlignmentFlag.AlignCenter, "유지율")
 
 
-class ScoreChart(QWidget):
-    def __init__(self, summary):
-        super().__init__()
-        self.summary = summary
-        self.setMinimumHeight(260)
-
-    def paintEvent(self, event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setFont(QFont("Malgun Gothic", 10))
-        plot = QRectF(40, 16, max(1, self.width() - 55), self.height() - 55)
-        for value in (0, 25, 50, 75, 100):
-            y = plot.bottom() - plot.height() * value / 100
-            p.setPen(QPen(QColor("#dce6fa"), 1, Qt.PenStyle.DashLine))
-            p.drawLine(plot.left(), y, plot.right(), y)
-            p.setPen(QColor(MUTED))
-            p.drawText(QRectF(0, y - 10, 32, 22), Qt.AlignmentFlag.AlignRight, str(value))
-        duration = max(30, self.summary["session_sec"])
-        points = self.summary.get("timeline", [])
-        # Separate paths prevent lines across unmeasured 30-second bins.
-        groups = []
-        for item in points:
-            if not groups or item["start_sec"] != groups[-1][-1]["start_sec"] + 30:
-                groups.append([])
-            groups[-1].append(item)
-        for group in groups:
-            path = QPainterPath()
-            coords = [(plot.left() + item["start_sec"] / duration * plot.width(),
-                       plot.bottom() - item["score"] / 100 * plot.height()) for item in group]
-            path.moveTo(*coords[0])
-            for xy in coords[1:]:
-                path.lineTo(*xy)
-            area = QPainterPath(path)
-            area.lineTo(coords[-1][0], plot.bottom())
-            area.lineTo(coords[0][0], plot.bottom())
-            area.closeSubpath()
-            p.fillPath(area, QColor("#e8f0ff"))
-            p.setPen(QPen(QColor(BLUE), 4))
-            p.drawPath(path)
-            p.setBrush(QColor("white"))
-            for x, y in coords:
-                p.drawEllipse(QRectF(x - 5, y - 5, 10, 10))
-        p.setPen(QColor(MUTED))
-        p.drawText(QRectF(40, plot.bottom() + 12, 100, 25), "시작")
-        p.drawText(QRectF(40, plot.bottom() + 12, plot.width(), 25), Qt.AlignmentFlag.AlignRight,
-                   f"종료 · {format_duration(self.summary['session_sec'])}")
-        if not points:
-            p.drawText(plot, Qt.AlignmentFlag.AlignCenter, "측정된 점수가 없습니다.")
-
-
 class ReportDialog(QDialog):
     def __init__(self, summary, parent=None, saved_path=None):
         super().__init__(parent)
@@ -125,7 +75,6 @@ class ReportDialog(QDialog):
         heading = QHBoxLayout()
         heading.addWidget(label("POSI-SEE", 25, bold=True))
         heading.addStretch()
-        heading.addWidget(label("SESSION SUMMARY", 11, MUTED))
         body.addLayout(heading)
         body.addWidget(label(datetime.now().strftime("POSTURE HEALTH REPORT  ·  %Y.%m.%d  %H:%M"), 11, MUTED))
         body.addWidget(label("오늘의 자세 분석 결과", 28, bold=True))
@@ -157,11 +106,6 @@ class ReportDialog(QDialog):
             layout.addWidget(label(caption, 11, MUTED))
             grid.addWidget(panel, i // 2, i % 2)
         body.addLayout(grid)
-        panel, layout = card()
-        layout.addWidget(label("시간별 자세 점수", 20, bold=True))
-        layout.addWidget(label("실제 측정 점수의 30초 구간 평균입니다. 미측정 구간은 연결하지 않습니다.", 11, MUTED))
-        layout.addWidget(ScoreChart(summary))
-        body.addWidget(panel)
         panel, layout = card()
         layout.addWidget(label("잘못된 자세 원인 분석", 20, bold=True))
         layout.addWidget(label("바르지 않은 자세 시간 중 더 크게 벗어난 항목의 비율", 11, MUTED))
