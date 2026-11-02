@@ -17,15 +17,21 @@ const debugText=document.createElement('pre');debugText.className='debug-readout
 function setGauge(result=null,idle='측정 대기'){
   if(result?.reading===null){result=null;idle='감지 실패';}
   const state=gaugeState(result?.severity);
+  if(result?.chin){state.text='턱 괴기 · 별도 기록';state.color='#e53935';state.position=null;}
   $('floating').style.setProperty('--state-color',state.color);
-  $('floatText').textContent=result ? `${state.text} · ${result.score}점${result.nod?' · 고개 숙임':''}`:idle;
+  const text=result ? (result.chin?state.text:`${state.text} · ${result.score}점${result.nod?' · 고개 숙임':''}`):idle;
+  $('floatText').textContent=text;
+  $('liveScore').textContent=text;
+  $('gauge').style.setProperty('--state-color',state.color);
+  $('currentMarker').hidden=state.position===null;
+  if(state.position!==null)$('currentMarker').style.left=`${state.position}%`;
+  if(session){$('chinTime').textContent=duration(session.chin);$('awayTime').textContent=duration(session.away);}
   $('floatMarker').hidden=state.position===null;
   if(state.position!==null)$('floatMarker').style.left=`${state.position}%`;
   $('liveScore').style.color=state.color;
   $('status').style.color=state.color;
-  if(!result){$('liveScore').textContent='—';$('gauge').value=0;}
   if(result){
-    $('warningScore').textContent=`${result.chin?'턱 괴기':state.text} · ${result.score}점`;
+    $('warningScore').textContent=result.chin?'턱 괴기 · 별도 기록':`${state.text} · ${result.score}점`;
     $('warningRecovery').textContent=result.reading?`바른 자세 확인 중 · ${Math.max(0,2-analyzer.monitor.good).toFixed(1)}초 후 해제`:'바른 자세로 돌아와 주세요.';
   }
 }
@@ -174,9 +180,9 @@ function tick(){
           session.update(t,null);
         }else{
           const result=analyzer.update(m,baseline,$('level').value,t);
-          session.update(t,result);$('liveScore').textContent=`${result.score}점`;$('gauge').value=result.score;
+          session.update(t,result);
           setGauge(result);
-          status(result.reading===null?'감지 실패':result.phase==='warning'?'자세 경고':result.phase==='suspect'?'자세 주의':'바른 자세');
+          status(result.reading===null?'감지 실패':result.chin?'턱 괴기':result.phase==='warning'?'자세 경고':result.phase==='suspect'?'자세 주의':'바른 자세');
           if(result.phase==='warning')showWarning();
           else closeWarning();
           message(result.reading===null?'얼굴과 양쪽 어깨가 카메라에 보이도록 앉아 주세요.':result.chin?'턱을 괴지 마세요.':result.nod?'고개를 들어 화면을 바라보세요.':result.phase==='suspect'?`바른 자세로 돌아와 주세요. 경고까지 ${Math.max(0,3-analyzer.monitor.bad).toFixed(1)}초`:'어깨를 편안하게 펴고 바른 자세를 유지하세요.');
@@ -234,13 +240,14 @@ function renderReport(s,saved,reason=''){
     '턱 괴기':'턱을 받친 손을 내려놓고, 팔을 편안하게 책상 위에 두세요.'};
   const cards=[['자세 경고',`${s.warnings}회`,'페이지 경고가 시작된 횟수'],
     ['평균 복귀 시간',s.avg_recovery_sec===null?'—':duration(s.avg_recovery_sec),'경고 후 바른 자세로 돌아온 시간'],
-    ['측정 시간',duration(s.measured_sec),`전체 세션 ${duration(s.session_sec)}`],['자리 비움',duration(s.away_sec),'자세 측정 시간에서 제외']];
+    ['측정 시간',duration(s.measured_sec),`전체 세션 ${duration(s.session_sec)}`],['자리 비움',duration(s.away_sec),'자세 측정 시간에서 제외'],
+    ['턱 괴기',duration(s.chin_sec??0),'점수·유지율에서 제외 · 자세 경고는 적용']];
   $('report').innerHTML=`<p class="eyebrow">POSTURE HEALTH REPORT · ${escape(new Date(s.date).toLocaleString('ko-KR'))}</p>
     <h1 class="report-title">오늘의 자세 분석 결과</h1><p class="report-subtitle">${escape(reason || '측정이 완료되었습니다. 오늘의 자세 습관을 확인해 보세요.')}</p>
     <div class="report-stack"><section class="card"><h2>종합 자세 평가</h2><div class="evaluation"><div class="ring" style="--ratio:${Math.max(0,Math.min(100,Number(s.good_pct)||0))}%"><div><strong>${escape(pct)}</strong><span>유지율</span></div></div><div><h3>바른 자세 ${escape(pct)}</h3><p>측정 시간 중 바른 자세를 유지한 비율입니다.</p><div class="score-box">평균 자세 점수 ${s.avg_score===null?'—':escape(s.avg_score)+'점'}</div></div></div></section>
     <div class="metrics">${cards.map(([title,value,caption])=>`<section class="card"><div class="metric-title">${escape(title)}</div><div class="metric-value">${escape(value)}</div><p class="caption">${escape(caption)}</p></section>`).join('')}</div>
     <section class="card"><h2>잘못된 자세 원인 분석</h2><p class="report-subtitle">바르지 않은 자세 시간 중 더 크게 벗어난 항목의 비율</p>${entries.map(([name,value])=>`<div class="cause-row"><span>${escape(name)}</span><span>${escape(value)}%</span></div><div class="bar"><span style="width:${Math.max(0,Math.min(100,Number(value)||0))}%"></span></div>`).join('')||'<p class="report-subtitle">기록된 나쁜 자세가 없습니다.</p>'}<p class="caption">경고 전 평균 유지 시간: ${s.avg_upright_sec===null?'경고 없음':escape(duration(s.avg_upright_sec))}</p></section>
-    <section class="card guide"><h2>맞춤 자세 개선 가이드</h2><p>${escape(entries.length?`${entries[0][0]}이 가장 많이 감지되었습니다. ${tips[entries[0][0]]||'주기적으로 자세를 점검해 보세요.'}`:'바른 자세를 꾸준히 유지하고, 주기적으로 자리에서 일어나 움직여 보세요.')}</p></section>
+    <section class="card guide"><h2>맞춤 자세 개선 가이드</h2><p>${escape(entries.length?`${entries[0][0]}이 가장 많이 감지되었습니다. ${tips[entries[0][0]]||'주기적으로 자세를 점검해 보세요.'}`:s.chin_sec>0?`턱 괴기가 기록되었습니다. ${tips['턱 괴기']}`:'바른 자세를 꾸준히 유지하고, 주기적으로 자리에서 일어나 움직여 보세요.')}</p></section>
     <p class="save-state">${saved?'이 브라우저에 리포트를 저장했습니다. JSON 파일로 내려받을 수 있습니다.':'브라우저에 저장하지 못했습니다. JSON 파일로 리포트를 내려받아 주세요.'}</p>
     <div class="report-actions"><button id="download">리포트 다운로드</button><button class="secondary" id="restart">새 측정 준비</button></div></div>`;
   $('monitor').hidden=true;$('report').hidden=false;$('report').focus();window.scrollTo(0,0);

@@ -81,17 +81,18 @@ export class Analyzer {
       nod=rate(a.nod,baseline.nod)>=.25;
     }
     const reading=!(this.chin || this.bad), severity=Math.max(...severities);
-    return {reading,phase:this.monitor.update(reading,now),severity,score:score(severity),
+    return {reading,phase:this.monitor.update(reading,now),severity:this.chin?null:severity,score:this.chin?null:score(severity),
       cause:severities.indexOf(severity),nod,chin:this.chin};
   }
 }
 export class Session {
-  constructor(now) {this.start=now;this.last=now;this.measured=0;this.good=0;this.scoreTime=0;this.away=0;
+  constructor(now) {this.start=now;this.last=now;this.measured=0;this.good=0;this.scoreTime=0;this.away=0;this.chin=0;
     this.causes=[0,0,0,0];this.warnings=0;this.warning=false;this.warningStart=null;this.recoveries=[];this.runs=[];this.run=0;}
   update(now,result,away=false) {
     const dt=Math.min(1,Math.max(0,now-this.last));this.last=now;
     if(away)this.away+=dt;
-    if(result?.reading!==null && result?.reading!==undefined) {
+    if(result?.chin)this.chin+=dt;
+    if(result?.reading!==null && result?.reading!==undefined && !result.chin) {
       this.measured+=dt;this.scoreTime+=result.score*dt;
       if(result.reading)this.good+=dt;else this.causes[result.cause]+=dt;
       if(result.phase!=='warning')this.run+=dt;
@@ -107,7 +108,7 @@ export class Session {
     return {date:new Date().toISOString(), session_sec:Math.round(now-this.start),measured_sec:Math.round(this.measured),
       good_pct:this.measured ? Math.round(this.good/this.measured*100):null,
       avg_score:this.measured ? Math.round(this.scoreTime/this.measured):null,warnings:this.warnings,
-      away_sec:Math.round(this.away),avg_recovery_sec:avg(this.recoveries),avg_upright_sec:avg(this.runs),
-      causes_pct:Object.fromEntries(causes.map((k,i)=>[k,bad>0 ? Math.round(this.causes[i]/bad*100):0]))};
+      away_sec:Math.round(this.away),chin_sec:Math.round(this.chin),avg_recovery_sec:avg(this.recoveries),avg_upright_sec:avg(this.runs),
+      causes_pct:Object.fromEntries(causes.slice(0,3).map((k,i)=>[k,bad>0 ? Math.round(this.causes[i]/bad*100):0]))};
   }
 }

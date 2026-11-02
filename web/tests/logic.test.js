@@ -12,7 +12,7 @@ test('classification hysteresis and chin rest',()=>{
  const a=new Analyzer();let r=a.update({...base,face:.36},base,'normal',0);assert.equal(r.reading,false);
  a.buffer=[];r=a.update({...base,face:.33},base,'normal',1);assert.equal(r.reading,false);
  a.buffer=[];assert.equal(a.update(base,base,'normal',2).reading,true);
- r=a.update({...base,chin:.2},base,'normal',3);assert.equal(r.cause,3);assert.equal(r.score,50);
+ r=a.update({...base,chin:.2},base,'normal',3);assert.equal(r.cause,3);assert.equal(r.score,null);
  assert.equal(a.update({...base,chin:.35},base,'normal',4).chin,true);
  assert.equal(a.update({...base,chin:.4},base,'normal',5).chin,false);
 });
@@ -49,4 +49,16 @@ test('emergency reset restarts full warning delay',()=>{
  const m=new Monitor();m.update(false,0);m.update(false,3);assert.equal(m.phase,'warning');
  m.reset();m.update(false,4);m.update(false,6);assert.equal(m.phase,'suspect');
  m.update(false,7);assert.equal(m.phase,'warning');
+});
+test('chin time is separate from posture score and good ratio but still warns',()=>{
+ const s=new Session(0),a=new Analyzer();
+ s.update(1,a.update(base,base,'normal',1));
+ s.update(2,a.update({...base,chin:.2},base,'normal',2));
+ s.update(5,a.update({...base,chin:.2},base,'normal',5));
+ const r=s.summary(5);
+ assert.equal(r.avg_score,100);assert.equal(r.good_pct,100);assert.equal(r.measured_sec,1);
+ assert.equal(r.chin_sec,2);assert.equal(r.warnings,1);assert.equal(r.causes_pct['턱 괴기'],undefined);
+ const onlyChin=new Session(0);onlyChin.update(1,a.update({...base,chin:.2},base,'normal',6));
+ assert.equal(onlyChin.summary(1).avg_score,null);
+ assert.equal(onlyChin.summary(1).good_pct,null);
 });
