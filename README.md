@@ -1,6 +1,11 @@
 # DevDay_POSI-SEE
 DevDay 출품 자세교정 프로그램 POSI-SEE
 
+## 클라우드 웹 버전
+
+`deploy/web` 브랜치의 브라우저 버전과 Ubuntu VM 배포 방법은 [web/README.md](web/README.md)를 참고하세요.
+저장소 루트에서 `docker compose up -d --build`로 8000번 포트에 서비스할 수 있습니다.
+
 ## MVP
 
 웹캠으로 거북목 자세를 감지하고, 나쁜 자세가 3초 이어지면 경고 오버레이를 띄우고 화면을 잠가(키보드·마우스 차단) 자세를 바로잡게 하는 Windows 프로그램. 범위와 규칙은 [POSI-SEE PRD.md](POSI-SEE%20PRD.md) 참고 (P0 기능만 구현).
