@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Analyzer,Monitor,Session,metrics,score} from '../logic.js';
+import {Analyzer,Monitor,Session,metrics,score,gaugeState,validBaseline} from '../logic.js';
 const base={face:.3,neck:.7,nod:.4,tilt:0,chin:null};
 test('baseline is 100; entry severity is 50',()=>{assert.equal(score(0),100);assert.equal(score(1),50);});
 test('three seconds bad, two seconds good; tracking loss releases warning',()=>{
@@ -27,4 +27,26 @@ test('missing landmarks are not measurements',()=>{
 test('long frame gap counts at most one second; empty report has no score',()=>{
  const s=new Session(0);assert.equal(s.summary(0).avg_score,null);
  s.update(100,{reading:true,score:100,phase:'normal'});assert.equal(s.summary(100).measured_sec,1);
+});
+test('desktop gauge thresholds and clamped marker',()=>{
+ assert.equal(gaugeState(.49).text,'정상');assert.equal(gaugeState(.5).text,'주의');
+ assert.equal(gaugeState(1).color,'#e53935');assert.equal(gaugeState(3).position,100);
+ assert.equal(gaugeState(undefined).position,null);
+});
+test('stored calibration must contain finite, usable ratios',()=>{
+ assert.ok(validBaseline(base));assert.ok(!validBaseline({face:0,neck:.7,nod:.4,tilt:0}));
+ assert.ok(!validBaseline({face:.3,neck:.7,nod:'wrong',tilt:0}));assert.ok(!validBaseline(null));
+});
+test('chin rest remains detectable with occluded eyes',()=>{
+ const lm=Array.from({length:33},()=>({x:.5,y:.4,visibility:1}));
+ lm[11]={x:.3,y:.7,visibility:1};lm[12]={x:.7,y:.7,visibility:1};
+ lm[2].visibility=0;lm[5].visibility=0;lm[15].y=.43;lm[19].y=.42;
+ const m=metrics(lm,640,480);assert.equal(m.valid,false);assert.ok(m.chin<.3);
+ const a=new Analyzer();assert.equal(a.update(m,base,'normal',0).chin,true);
+ assert.equal(a.update({valid:false,chin:.5},base,'normal',1).reading,null);
+});
+test('emergency reset restarts full warning delay',()=>{
+ const m=new Monitor();m.update(false,0);m.update(false,3);assert.equal(m.phase,'warning');
+ m.reset();m.update(false,4);m.update(false,6);assert.equal(m.phase,'suspect');
+ m.update(false,7);assert.equal(m.phase,'warning');
 });

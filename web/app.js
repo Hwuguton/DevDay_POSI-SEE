@@ -1,4 +1,4 @@
-import {Analyzer,Session,average,metrics} from './logic.js';
+import {Analyzer,Session,average,metrics,gaugeState,validBaseline} from './logic.js';
 
 const $=id=>document.getElementById(id), video=$('video'), analyzer=new Analyzer();
 const storage={get(key){try{return JSON.parse(localStorage.getItem(key));}catch{return null;}},
@@ -8,7 +8,76 @@ let baseline=null, calibration=null, missing=null, seen=null, lastFrame=0, lates
 const now=()=>performance.now()/1000;
 const message=text=>{$('message').textContent=text;};
 const status=text=>{$('status').textContent=text;};
-const closeWarning=()=>{if($('warning').open)$('warning').close();};
+const closeWarning=()=>{if($('warning').open)$('warning').close();document.body.classList.remove('warning-active');};
+const savedBaseline=storage.get('posisee-baseline');
+if(validBaseline(savedBaseline))baseline=savedBaseline;
+const debugCanvas=document.createElement('canvas');
+debugCanvas.className='landmarks';video.parentElement.append(debugCanvas);
+const debugText=document.createElement('pre');debugText.className='debug-readout';debugText.hidden=true;video.parentElement.append(debugText);
+function setGauge(result=null,idle='측정 대기'){
+  if(result?.reading===null){result=null;idle='감지 실패';}
+  const state=gaugeState(result?.severity);
+  $('floating').style.setProperty('--state-color',state.color);
+  $('floatText').textContent=result ? `${state.text} · ${result.score}점${result.nod?' · 고개 숙임':''}`:idle;
+  $('floatMarker').hidden=state.position===null;
+  if(state.position!==null)$('floatMarker').style.left=`${state.position}%`;
+  $('liveScore').style.color=state.color;
+  $('status').style.color=state.color;
+  if(!result){$('liveScore').textContent='—';$('gauge').value=0;}
+  if(result){
+    $('warningScore').textContent=`${result.chin?'턱 괴기':state.text} · ${result.score}점`;
+    $('warningRecovery').textContent=result.reading?`바른 자세 확인 중 · ${Math.max(0,2-analyzer.monitor.good).toFixed(1)}초 후 해제`:'바른 자세로 돌아와 주세요.';
+  }
+}
+function showWarning(){
+  if(!$('warning').open)$('warning').showModal();
+  document.body.classList.add('warning-active');
+}
+$('warning').addEventListener('close',()=>document.body.classList.remove('warning-active'));
+$('warning').addEventListener('wheel',e=>e.preventDefault(),{passive:false});
+$('warning').addEventListener('touchmove',e=>e.preventDefault(),{passive:false});
+function drawDebug(landmarks,m){
+  debugCanvas.width=video.videoWidth;debugCanvas.height=video.videoHeight;
+  const ctx=debugCanvas.getContext('2d');
+  debugCanvas.hidden=!$('debug').checked;debugText.hidden=!$('debug').checked;
+  if(!$('debug').checked)return;
+  ctx.fillStyle='#36df9a';
+  for(const i of [0,2,5,9,10,11,12,15,16,19,20]){
+    const lm=landmarks?.[i];if(!lm||(lm.visibility??0)<.5)continue;
+    ctx.beginPath();ctx.arc(lm.x*debugCanvas.width,lm.y*debugCanvas.height,4,0,Math.PI*2);ctx.fill();
+  }
+  debugText.textContent=m && m.valid!==false?['A 얼굴','B 목','C 고개','D 기울기'].map((name,i)=>{
+    const key=['face','neck','nod','tilt'][i];return `${name}: ${m[key].toFixed(3)}${baseline?' / 기준 '+baseline[key].toFixed(3):''}`;
+  }).join('\n')+`\n손-턱: ${m.chin===null?'—':m.chin.toFixed(2)}`:'감지 실패';
+}
+$('debug').onchange=()=>{debugCanvas.hidden=!$('debug').checked;debugText.hidden=!$('debug').checked;};
+let floatingVisible=storage.get('posisee-floating')!==false;
+function syncFloating(){
+  $('floating').hidden=!floatingVisible||!active;
+  $('floatToggle').textContent=floatingVisible?'상시 게이지 숨기기':'상시 게이지 표시';
+  $('floatToggle').setAttribute('aria-pressed',String(floatingVisible));
+}
+$('floatToggle').onclick=()=>{floatingVisible=!floatingVisible;storage.set('posisee-floating',floatingVisible);syncFloating();};
+const floating=$('floating');let drag=null;
+function placeFloating(x,y){
+  const left=Math.max(8,Math.min(x,window.innerWidth-floating.offsetWidth-8));
+  const top=Math.max(8,Math.min(y,window.innerHeight-floating.offsetHeight-8));
+  floating.style.left=`${left}px`;floating.style.top=`${top}px`;return {x:left,y:top};
+}
+floating.onpointerdown=e=>{
+  if(e.button!==0)return;
+  const r=floating.getBoundingClientRect();drag={x:e.clientX-r.left,y:e.clientY-r.top};floating.setPointerCapture(e.pointerId);
+};
+floating.onpointermove=e=>{if(drag)placeFloating(e.clientX-drag.x,e.clientY-drag.y);};
+floating.onpointerup=e=>{if(!drag)return;drag=null;const r=floating.getBoundingClientRect();storage.set('posisee-floating-position',{x:r.left,y:r.top});};
+floating.onpointercancel=()=>{drag=null;};
+window.addEventListener('resize',()=>{if(!floating.hidden){const r=floating.getBoundingClientRect();placeFloating(r.left,r.top);}});
+$('fullscreen').onclick=async()=>{
+  try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen();}
+  catch{message('이 브라우저에서 전체 화면을 사용할 수 없습니다.');}
+};
+document.addEventListener('fullscreenchange',()=>{$('fullscreen').textContent=document.fullscreenElement?'전체 화면 종료':'전체 화면';});
+syncFloating();
 const last=storage.get('posisee-report');
 if(last && typeof last==='object' && last.causes_pct && 'session_sec' in last)$('lastReport').hidden=false;
 const savedLevel=storage.get('posisee-level');
@@ -26,11 +95,13 @@ async function loadModel(){
 function beginCalibration(){
   calibration={start:null,samples:[]};baseline=null;analyzer.reset();missing=null;seen=null;closeWarning();
   message('얼굴과 양쪽 어깨를 보여 주세요. 바른 자세를 3초간 측정합니다.');
+  setGauge(null,'기준 자세 측정 중');
 }
 function releaseCamera(){
   cancelAnimationFrame(frame);
   if(stream)for(const track of stream.getTracks())track.stop();
   stream=null;video.srcObject=null;closeWarning();$('cameraHint').hidden=false;
+  debugCanvas.hidden=true;debugText.hidden=true;syncFloating();
 }
 function syncButtons(){
   $('start').disabled=active||busy;
@@ -51,7 +122,11 @@ $('start').onclick=async()=>{
     active=true;paused=false;session=new Session(now());lastFrame=now();lastVideo=-1;
     $('cameraHint').hidden=true;$('report').hidden=true;$('monitor').hidden=false;
     for(const track of stream.getVideoTracks())track.onended=()=>{if(active)finish('카메라 연결이 종료되어 측정을 마쳤습니다.');};
-    beginCalibration();frame=requestAnimationFrame(tick);
+    analyzer.reset();missing=null;seen=null;syncFloating();
+    const pos=storage.get('posisee-floating-position');
+    if(pos && Number.isFinite(pos.x) && Number.isFinite(pos.y))placeFloating(pos.x,pos.y);
+    if(!baseline)beginCalibration();else {calibration=null;message('저장된 기준 자세로 측정을 시작합니다. 카메라 위치가 바뀌었다면 기준 자세를 다시 측정하세요.');}
+    frame=requestAnimationFrame(tick);
   }catch(error){releaseCamera();status('시작 실패');message(error.name==='NotAllowedError'?'카메라 사용 권한을 허용한 뒤 다시 시작해 주세요.':`시작할 수 없습니다: ${error.message}`);}
   finally{busy=false;syncButtons();}
 };
@@ -59,7 +134,7 @@ function noSample(t){
   analyzer.buffer=[];
   const result=analyzer.update(null,baseline,$('level').value,t);
   session.update(t,result,missing!==null && t-missing>=10);
-  closeWarning();$('liveScore').textContent='—';$('gauge').value=0;
+  closeWarning();setGauge(null,missing!==null && t-missing>=10?'자리 비움':'감지 실패');
 }
 function tick(){
   if(!active)return;
@@ -70,7 +145,8 @@ function tick(){
       lastVideo=video.currentTime;lastFrame=t;
       const detection=model.detectForVideo(video,performance.now());
       const m=metrics(detection.landmarks[0],video.videoWidth,video.videoHeight);
-      if(!m){
+      drawDebug(detection.landmarks[0],m);
+      if(!m || (m.valid===false && (calibration || !baseline || m.chin>=.4))){
         if(missing===null)missing=t;
         seen=null;
         if(calibration){calibration.start=null;calibration.samples=[];}
@@ -90,17 +166,20 @@ function tick(){
             calibration.samples.push(m);
             status('기준 자세 측정 중');message(`바른 자세를 유지하세요. ${Math.max(0,3-(t-calibration.start)).toFixed(1)}초`);
             if(t-calibration.start>=3 && calibration.samples.length>=10){
-              baseline=average(calibration.samples);calibration=null;analyzer.reset();message('기준 자세를 설정했습니다. 자세 측정을 시작합니다.');
+              baseline=average(calibration.samples);calibration=null;analyzer.reset();
+              const saved=storage.set('posisee-baseline',baseline);
+              message(saved?'기준 자세를 저장했습니다. 자세 측정을 시작합니다.':'기준 자세를 설정했습니다. 브라우저 저장은 사용할 수 없습니다.');
             }
           }
           session.update(t,null);
         }else{
           const result=analyzer.update(m,baseline,$('level').value,t);
           session.update(t,result);$('liveScore').textContent=`${result.score}점`;$('gauge').value=result.score;
-          status(result.phase==='warning'?'자세 경고':result.phase==='suspect'?'자세 주의':'바른 자세');
-          if(result.phase==='warning'){if(!$('warning').open)$('warning').showModal();}
+          setGauge(result);
+          status(result.reading===null?'감지 실패':result.phase==='warning'?'자세 경고':result.phase==='suspect'?'자세 주의':'바른 자세');
+          if(result.phase==='warning')showWarning();
           else closeWarning();
-          message(result.chin?'턱을 괴지 마세요.':result.nod?'고개를 들어 화면을 바라보세요.':result.phase==='suspect'?`바른 자세로 돌아와 주세요. 경고까지 ${Math.max(0,3-analyzer.monitor.bad).toFixed(1)}초`:'어깨를 편안하게 펴고 바른 자세를 유지하세요.');
+          message(result.reading===null?'얼굴과 양쪽 어깨가 카메라에 보이도록 앉아 주세요.':result.chin?'턱을 괴지 마세요.':result.nod?'고개를 들어 화면을 바라보세요.':result.phase==='suspect'?`바른 자세로 돌아와 주세요. 경고까지 ${Math.max(0,3-analyzer.monitor.bad).toFixed(1)}초`:'어깨를 편안하게 펴고 바른 자세를 유지하세요.');
         }
       }
     }else if(t-lastFrame>1){
@@ -115,12 +194,17 @@ function togglePause(){
   paused=!paused;analyzer.reset();missing=null;seen=null;closeWarning();
   if(calibration){calibration.start=null;calibration.samples=[];}
   session.last=now();lastFrame=now();syncButtons();status(paused?'일시정지':'측정 재개');
+  setGauge(null,paused?'일시정지':'측정 재개');
   message(paused?'측정을 일시정지했습니다.':'측정을 재개했습니다.');
 }
 $('pause').onclick=togglePause;
 $('calibrate').onclick=beginCalibration;
 $('level').onchange=()=>{storage.set('posisee-level',$('level').value);analyzer.reset();closeWarning();};
-function dismiss(){analyzer.monitor.reset();closeWarning();}
+function dismiss(){
+  const wasWarning=analyzer.monitor.phase!=='normal';
+  analyzer.monitor.reset();closeWarning();
+  if(wasWarning){status('긴급 정지');message('Esc 긴급 정지: 경고를 멈췄습니다. 나쁜 자세가 다시 3초 지속되면 경고합니다.');}
+}
 $('dismiss').onclick=dismiss;
 $('warning').addEventListener('cancel',event=>{event.preventDefault();dismiss();});
 document.addEventListener('keydown',event=>{if(event.key==='Escape')dismiss();});

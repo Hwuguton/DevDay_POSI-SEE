@@ -2,23 +2,35 @@
 export const levels = {low:[.20,.25,.16], normal:[.15,.20,.12], high:[.10,.15,.08]};
 export const causes = ['머리가 앞으로 나옴','구부정함','한쪽으로 기울어짐','턱 괴기'];
 export const score = severity => Math.round(100 * (1 - Math.min(1, Math.max(0,severity)/2)));
+export function gaugeState(severity) {
+  if (!Number.isFinite(severity)) return {text:'측정 대기',color:'#757575',position:null};
+  return {text:severity<.5?'정상':severity<1?'주의':'나쁜 자세',
+    color:severity<.5?'#2e7d32':severity<1?'#f9a825':'#e53935',
+    position:Math.min(100,Math.max(0,severity/1.5*100))};
+}
+export function validBaseline(value) {
+  return value && ['face','neck','nod','tilt'].every(k=>Number.isFinite(value[k])) && value.face>0 && value.neck>0;
+}
 export function metrics(lm, w, h) {
   if (!lm || lm.length < 21) return null;
   const visible = i => (lm[i].visibility ?? 0) >= .5;
-  if (![2,5,11,12].every(visible)) return null;
+  if (![11,12].every(visible)) return null;
   const pt = i => [lm[i].x*w, lm[i].y*h];
   const distance = (a,b) => Math.hypot(a[0]-b[0],a[1]-b[1]);
   const shoulder = distance(pt(11),pt(12)), eye = distance(pt(2),pt(5));
-  if (shoulder < 40 || eye <= 0) return null;
+  if (shoulder < 40) return null;
   const mouth = [(pt(9)[0]+pt(10)[0])/2,(pt(9)[1]+pt(10)[1])/2];
   const hands = [];
   for (const [wrist,index] of [[15,19],[16,20]]) {
     if (!visible(wrist) || pt(wrist)[1] <= mouth[1]) continue;
     for (const i of [wrist,index]) if (visible(i) && pt(i)[1]>=pt(0)[1]) hands.push(distance(pt(i),mouth)/shoulder);
   }
+  const chin=hands.length ? Math.min(...hands) : null;
+  // Like the desktop worker, recognize chin rest even when the hand covers the eyes.
+  if (![2,5].every(visible) || eye<=0) return chin!==null ? {valid:false,chin}:null;
   return {face:eye/shoulder, neck:((pt(11)[1]+pt(12)[1])/2-pt(0)[1])/shoulder,
     nod:(pt(0)[1]-(pt(2)[1]+pt(5)[1])/2)/eye, tilt:(pt(11)[1]-pt(12)[1])/shoulder,
-    chin:hands.length ? Math.min(...hands) : null};
+    chin};
 }
 export function average(samples) {
   return Object.fromEntries(['face','neck','nod','tilt'].map(k=>[k,samples.reduce((s,m)=>s+m[k],0)/samples.length]));
@@ -55,6 +67,7 @@ export class Analyzer {
     if (!m) {this.buffer=[];this.chin=false;return {reading:null, phase:this.monitor.update(null,now)};}
     if (m.chin===null || m.chin>=.4) this.chin=false;
     else if (m.chin<.3) this.chin=true;
+    if(m.valid===false && !this.chin){this.buffer=[];return {reading:null,phase:this.monitor.update(null,now)};}
     let severities=[0,0,0], nod=false;
     if (this.chin) {this.buffer=[];severities=[0,0,0,1];}
     else {
