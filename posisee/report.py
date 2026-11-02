@@ -46,6 +46,9 @@ class SessionStats:
         self.upright_runs: list[float] = []   # 바르게 앉은 뒤 경고까지 걸린 시간들
         self._run = 0.0
         self._intervening = False
+        self.timeline = {}
+        self.recoveries = []
+        self._warning_start = None
 
     def update(self, now: float, sample: Sample | None, intervening: bool, away: bool):
         dt = min(max(0.0, now - self._last), MAX_STEP)
@@ -56,6 +59,15 @@ class SessionStats:
             self.measured += dt
             worst = 1.0 if sample.chin else max(sample.neck, sample.face, sample.tilt)   # 턱 괴기 = 진입 기준
             self.score_time += score(worst) * dt
+            # Split measured intervals at 30-second boundaries; empty bins stay empty.
+            end = max(0.0, now - self.start)
+            cursor = max(0.0, end - dt)
+            while cursor < end:
+                bucket = int(cursor // 30)
+                stop = min(end, (bucket + 1) * 30)
+                total, duration = self.timeline.get(bucket, (0.0, 0.0))
+                self.timeline[bucket] = (total + score(worst) * (stop - cursor), duration + stop - cursor)
+                cursor = stop
             if sample.good:
                 self.good += dt
             elif sample.chin:
@@ -66,9 +78,13 @@ class SessionStats:
             if not intervening:
                 self._run += dt
         if intervening and not self._intervening:
+            self._warning_start = now
             self.warnings += 1
             self.upright_runs.append(self._run)
             self._run = 0.0
+        if self._warning_start is not None and sample is not None and sample.good and not intervening:
+            self.recoveries.append(now - self._warning_start)
+            self._warning_start = None
         self._intervening = intervening
 
     def summary(self, now: float) -> dict:
@@ -83,6 +99,9 @@ class SessionStats:
             "avg_upright_sec": (round(sum(self.upright_runs) / len(self.upright_runs))
                                 if self.upright_runs else None),
             "away_sec": round(self.away),
+            "avg_recovery_sec": round(sum(self.recoveries) / len(self.recoveries)) if self.recoveries else None,
+            "timeline": [{"start_sec": i * 30, "score": round(total / duration)}
+                         for i, (total, duration) in sorted(self.timeline.items()) if duration],
         }
 
 

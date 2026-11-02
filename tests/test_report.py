@@ -76,6 +76,21 @@ class SessionStatsTest(unittest.TestCase):
         self.assertIsNone(r["good_pct"])
         self.assertIn("경고 없음", format_report(r))
 
+    def test_timeline_keeps_unmeasured_bins_empty(self):
+        s = SessionStats(0.0)
+        s.update(1, GOOD, False, False)
+        s.update(61, NECK, False, False)
+        self.assertEqual(s.summary(61)["timeline"],
+                         [{"start_sec": 0, "score": 100}, {"start_sec": 60, "score": 40}])
+
+    def test_recovery_requires_measured_good_posture(self):
+        s = SessionStats(0.0)
+        s.update(1, NECK, True, False)
+        s.update(2, None, False, True)
+        self.assertIsNone(s.summary(2)["avg_recovery_sec"])
+        s.update(5, GOOD, False, False)
+        self.assertEqual(s.summary(5)["avg_recovery_sec"], 4)
+
 
 class FormatTest(unittest.TestCase):
     def test_duration(self):

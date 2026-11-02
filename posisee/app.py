@@ -8,7 +8,7 @@ from posisee.config import resource_path
 
 from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPixmap
-from PySide6.QtWidgets import (QApplication, QComboBox, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
+from PySide6.QtWidgets import (QApplication, QComboBox, QHBoxLayout, QLabel, QMainWindow,
                                QPushButton, QVBoxLayout, QWidget)
 
 from . import config, winctl
@@ -18,7 +18,8 @@ from .gauge import COLORS, FloatingGauge, PostureGauge
 from .overlay import WarningOverlay
 from .posture import (Changes, ChinRest, Classifier, Monitor, Phase, Presence, Reading, Smoother, Thresholds,
                       average, changes, nodding)
-from .report import Sample, SessionStats, format_duration, format_report
+from .report import Sample, SessionStats, format_duration
+from .report_view import ReportDialog
 
 
 def badge(label: QLabel, text: str, color: str):
@@ -446,13 +447,17 @@ class MainWindow(QMainWindow):
         summary = self.stats.summary(time.monotonic())
         if summary["measured_sec"] < 1:
             return   # 기준 미설정 등으로 측정한 적이 없으면 리포트 생략
+        saved_path = None
         try:
             config.append_report(summary)
+            saved_path = config.data_dir() / "reports.jsonl"
         except OSError:
             pass
-        QMessageBox.information(self, "오늘의 자세 리포트", format_report(summary))
+        ReportDialog(summary, self, saved_path=saved_path).exec()
 
     def closeEvent(self, e):
+        self.esc_timer.stop()
+        self.watchdog.stop()
         self._stop_intervention()
         self.worker.stop()
         self.floating.close()
@@ -476,4 +481,3 @@ def main():
     window.show()
 
     sys.exit(app.exec())
-    
