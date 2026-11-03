@@ -6,6 +6,42 @@ DevDay 출품 자세교정 프로그램 POSI-SEE
 `deploy/web` 브랜치의 브라우저 버전과 Ubuntu VM 배포 방법은 [web/README.md](web/README.md)를 참고하세요.
 저장소 루트에서 `docker compose up -d --build`로 8000번 포트에 서비스할 수 있습니다.
 
+### 원격 창에서 웹 실행 (VS Code Remote-SSH)
+
+Ubuntu VM에 연결된 **원격 창의 터미널**에서 아래 명령어를 실행하세요.
+이미 프로젝트 폴더에 있다면 `cd`는 생략합니다.
+
+```bash
+cd ~/DevDay_POSI-SEE
+python3 -m http.server 8000 --bind 0.0.0.0 --directory web
+```
+
+DHub의 연결 포트를 `8000`으로 설정하고, 제공된 **HTTPS 주소**로 접속하세요.
+서버는 터미널에서 `Ctrl+C`로 종료합니다.
+
+터미널을 닫아도 계속 실행하려면 위 Python 명령어 대신 아래 명령어를 사용하세요.
+
+```bash
+nohup python3 -m http.server 8000 --bind 0.0.0.0 --directory web > ~/posisee-web.log 2>&1 &
+```
+
+`Address already in use` 오류가 나오면 8000번 포트를 사용하는 서버가 있는지 확인합니다.
+
+```bash
+ss -ltnp 'sport = :8000'
+curl -I http://localhost:8000
+```
+
+HTTP 응답이 오면 해당 포트에 서버가 실행 중입니다. 웹 주소로 접속해 POSI-SEE인지 확인하세요.
+다른 포트로 실행하려면 아래 명령어를 사용하고 DHub의 연결 포트도 `8001`로 변경하세요.
+
+```bash
+python3 -m http.server 8001 --bind 0.0.0.0 --directory web
+```
+
+`git pull`은 코드 업데이트 명령어입니다. Docker로 실행하려면 위 Python 명령어 대신
+프로젝트 폴더에서 `docker compose up -d --build`를 사용하세요.
+
 ## MVP
 
 웹캠으로 거북목 자세를 감지하고, 나쁜 자세가 3초 이어지면 경고 오버레이를 띄우고 화면을 잠가(키보드·마우스 차단) 자세를 바로잡게 하는 Windows 프로그램. 범위와 규칙은 [POSI-SEE PRD.md](POSI-SEE%20PRD.md) 참고 (P0 기능만 구현).
