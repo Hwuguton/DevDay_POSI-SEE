@@ -1,4 +1,4 @@
-validate_prd — .
+validate_prd — docs/prd
 
 WARN  [log] 11 검토 메모가 비어 있음 — 제출 전 검토 내역을 남길 것
 ok    [files] 12개 파일 존재

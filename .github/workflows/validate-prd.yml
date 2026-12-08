@@ -7,7 +7,7 @@ on:
   pull_request:
     paths:
       - "docs/prd/**"
-      - ".claude/skills/lean-prd/scripts/**"
+      - ".claude/skills/lean-prd/**"
   push:
     branches: [main]
     paths:
@@ -22,7 +22,10 @@ jobs:
         with:
           python-version: "3.12"
       - name: Validate PRD structure
+        # pipefail: tee 때문에 검증 실패(exit 1)가 가려지지 않도록
+        shell: bash
         run: |
+          set -o pipefail
           python3 .claude/skills/lean-prd/scripts/validate_prd.py docs/prd | tee docs/prd/VALIDATION.txt
       - name: Upload validation report
         if: always()
