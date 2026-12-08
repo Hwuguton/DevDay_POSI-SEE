@@ -15,7 +15,7 @@
 |---|---|---|
 | 리포트 측정 필드 `self_recoveries`·`esc_stops`·`pauses` | 완료 | `posisee/report.py`, `posisee/app.py`, `tests/test_report.py` |
 | 집계 스크립트 | 완료 | `experiments/aggregate_reports.py` |
-| 참가자 안내 | 완료 | `participant-guide.md` |
+| 참가자 안내 | 완료 | 팀원: `TEAM-GUIDE.md` (레포에서 `python run.py`), 외부: `participant-guide.md` (exe) |
 | 사후 설문·인터뷰 질문 | 완료 | `survey-and-interview.md` |
 | exe 빌드 (Windows) | **할 일** | `build.bat` → `dist\POSI-SEE.exe`, GitHub Release `v0.2-cycle1` |
 | 제출 폼 (Google Forms: 참가자 코드 + 파일 업로드 + 설문) | **할 일** | 폼 링크를 여기에 기록 |
