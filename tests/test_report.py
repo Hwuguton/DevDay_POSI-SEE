@@ -91,6 +91,21 @@ class SessionStatsTest(unittest.TestCase):
         s.update(5, GOOD, False, False)
         self.assertEqual(s.summary(5)["avg_recovery_sec"], 4)
 
+    def test_self_recovery_vs_esc_vs_pause(self):
+        """M2 측정 장치: 자세 회복으로 풀린 잠금만 self_recoveries, Esc·일시정지로 끝난 잠금은 제외."""
+        s = SessionStats(0.0)
+        s.update(1, NECK, True, False)      # 잠금 1 → 자세 회복
+        s.update(3, GOOD, False, False)
+        s.update(4, NECK, True, False)      # 잠금 2 → Esc
+        s.record_esc(during_lock=True)
+        s.update(5, GOOD, False, False)     # Esc 뒤의 바른 자세는 자발 복귀가 아님
+        s.update(6, NECK, True, False)      # 잠금 3 → 일시정지
+        s.record_pause()
+        s.update(7, GOOD, False, False)
+        s.record_esc(during_lock=False)     # 대기 중 Esc는 잠금을 끈 것이 아님
+        r = s.summary(7)
+        self.assertEqual((r["warnings"], r["self_recoveries"], r["esc_stops"], r["pauses"]), (3, 1, 1, 1))
+
 
 class FormatTest(unittest.TestCase):
     def test_duration(self):
