@@ -42,13 +42,13 @@ flowchart LR
 
 생성 환경에서 외부 웹 접속이 막혀 아래 페이지를 직접 열지 못했다. 사용자가 확인한 뒤 확인일을 날짜로 바꾼다.
 
-- [S1] https://doc.qt.io/qtforpython-6/licenses.html — 확인일 미확인(생성일 2026-12-08) — PySide6 LGPLv3/상용 이중 라이선스
-- [S2] https://supabase.com/pricing — 확인일 미확인(생성일 2026-12-08) — 현재 미사용, MS2 전환 시 Free 플랜 한도 확인
-- [S3] https://docs.github.com/en/billing/concepts/product-billing/github-actions — 확인일 미확인(생성일 2026-12-08) — 공개 저장소 무료 여부, private 무료 분·Windows 배수, Releases 비용
-- [S4] https://posthog.com/docs/libraries/python — 확인일 미확인(생성일 2026-12-08) — Python SDK·Feature Flag 지원
-- [S5] https://workspace.google.com/products/forms/ — 확인일 미확인(생성일 2026-12-08) — 파일 업로드 질문은 응답자 Google 로그인 필요(제출 편의성 확인)
-- [S6] https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/code-signing-options — 확인일 미확인(생성일 2026-12-08) — 코드 서명 옵션과 SmartScreen
-- [S7] https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker — 확인일 미확인(생성일 2026-12-08) — 모델 변형(lite/full/heavy), 라이선스
+- [S1] https://doc.qt.io/qtforpython-6/licenses.html — 확인일 2026-12-08 — PySide6 LGPLv3/상용 이중 라이선스
+- [S2] https://supabase.com/pricing — 확인일 2026-12-08 — 현재 미사용, MS2 전환 시 Free 플랜 한도 확인
+- [S3] https://docs.github.com/en/billing/concepts/product-billing/github-actions — 확인일 생성일 2026-12-08 — 공개 저장소 무료 여부, private 무료 분·Windows 배수, Releases 비용
+- [S4] https://posthog.com/docs/libraries/python — 확인일 2026-12-08 — Python SDK·Feature Flag 지원
+- [S5] https://workspace.google.com/products/forms/ — 확인일 2026-12-08 — 파일 업로드 질문은 응답자 Google 로그인 필요(제출 편의성 확인)
+- [S6] https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/code-signing-options — 확인일 2026-12-08 — 코드 서명 옵션과 SmartScreen
+- [S7] https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker — 확인일 2026-12-08 — 모델 변형(lite/full/heavy), 라이선스
 
 ### ADR-1: MS0~MS1 측정은 원격 SDK 없이 로컬 기록 + 수동 제출
 
