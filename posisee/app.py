@@ -392,6 +392,7 @@ class MainWindow(QMainWindow):
 
     def _check_esc(self):
         if winctl.esc_pressed() and self.monitor.phase is not Phase.NORMAL:
+            self.stats.record_esc(during_lock=self.monitor.intervening)
             self.monitor.reset()   # 타이머 0 → 다시 대기 시간만큼 나빠야 재개입
             self._stop_intervention()
             self.message_label.setText("Esc 긴급 정지: 개입을 멈췄습니다.")
@@ -420,6 +421,8 @@ class MainWindow(QMainWindow):
 
     def _toggle_pause(self):
         self.paused = not self.paused
+        if self.paused:
+            self.stats.record_pause()
         self.pause_btn.setText("재개" if self.paused else "일시정지")
         self.message_label.setText("감시를 일시정지했습니다." if self.paused else "감시를 재개했습니다.")
         self._feed(Reading.NONE, None)

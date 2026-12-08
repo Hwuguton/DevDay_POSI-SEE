@@ -47,7 +47,20 @@ class SessionStats:
         self._run = 0.0
         self._intervening = False
         self.timeline = {}
-        self.recoveries = []
+        self.recoveries = []          # 잠금 시작 → 자세 회복으로 풀릴 때까지 걸린 시간들 (자발 복귀)
+        self._warning_start = None
+        self.esc_stops = 0            # 잠금 중 Esc로 끈 횟수 (H2 가드레일 M7)
+        self.pauses = 0               # 일시정지 횟수
+
+    def record_esc(self, during_lock: bool):
+        """Esc 긴급 정지. 잠금 중이었다면 자세를 고치지 않고 끈 것이므로 자발 복귀로 세지 않는다."""
+        if during_lock:
+            self.esc_stops += 1
+        self._warning_start = None
+
+    def record_pause(self):
+        """일시정지. 진행 중이던 잠금은 자발 복귀로 세지 않는다."""
+        self.pauses += 1
         self._warning_start = None
 
     def update(self, now: float, sample: Sample | None, intervening: bool, away: bool):
@@ -100,6 +113,10 @@ class SessionStats:
                                 if self.upright_runs else None),
             "away_sec": round(self.away),
             "avg_recovery_sec": round(sum(self.recoveries) / len(self.recoveries)) if self.recoveries else None,
+            # 실험 측정 필드 (docs/prd/05-metrics.md §4): M2 = self_recoveries ÷ warnings, M7 = esc_stops ÷ warnings
+            "self_recoveries": len(self.recoveries),
+            "esc_stops": self.esc_stops,
+            "pauses": self.pauses,
             "timeline": [{"start_sec": i * 30, "score": round(total / duration)}
                          for i, (total, duration) in sorted(self.timeline.items()) if duration],
         }

@@ -1,6 +1,23 @@
 # DevDay_POSI-SEE
 DevDay 출품 자세교정 프로그램 POSI-SEE
 
+## 과제 5 — BML 기반 Lean PRD Skill
+
+| 제출물 | 위치 |
+| --- | --- |
+| lean-prd Skill | [`.claude/skills/lean-prd/`](.claude/skills/lean-prd/SKILL.md) — Claude Code에서 `/lean-prd` 또는 "PRD 만들어줘" |
+| PRD 12종 + 검증 결과 | [`docs/prd/`](docs/prd/00-overview.md), [`VALIDATION.txt`](docs/prd/VALIDATION.txt) |
+| BML 사이클 증빙 | [`docs/prd/11-bml-log.md`](docs/prd/11-bml-log.md), [`experiments/cycle-1/`](experiments/cycle-1/README.md) |
+| Skill 호출 기록 | [`docs/skill-session.md`](docs/skill-session.md) |
+| 회고 | [`RETROSPECTIVE.md`](RETROSPECTIVE.md) |
+
+```bash
+python3 .claude/skills/lean-prd/scripts/validate_prd.py docs/prd
+python3 experiments/aggregate_reports.py experiments/cycle-1/data
+```
+
+기존 DevDay PRD는 [`POSI-SEE PRD.md`](POSI-SEE%20PRD.md)(구현 명세), 린 PRD는 `docs/prd/`(가설·실험 계획)입니다.
+
 ## 웹페이지링크
 https://posi-see-rlaalflso.apps.dauai.org/
 

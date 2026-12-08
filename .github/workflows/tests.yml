@@ -1,0 +1,19 @@
+# 자세 판단·리포트 로직 단위 테스트 (UI·웹캠과 분리된 순수 로직이라 ubuntu에서 돈다)
+name: Tests
+
+on:
+  pull_request:
+    paths: ["posisee/**", "tests/**", "experiments/**"]
+  push:
+    branches: [main]
+    paths: ["posisee/**", "tests/**", "experiments/**"]
+
+jobs:
+  unittest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m unittest discover -s tests -t . -v

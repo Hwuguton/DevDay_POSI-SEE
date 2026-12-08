@@ -1,0 +1,22 @@
+validate_prd — docs/prd
+
+WARN  [log] 11 검토 메모가 비어 있음 — 제출 전 검토 내역을 남길 것
+ok    [files] 12개 파일 존재
+ok    [header/meta] 검사 완료
+ok    [heading] 검사 완료
+ok    [placeholder] 검사 완료
+ok    [H#] 가설 5개 정의·참조 검사 완료
+ok    [M#] 지표-가설 커버리지 검사 완료
+ok    [MVP] In/Out 검사 완료
+ok    [stack] 기술 스택 표 검사 완료
+ok    [milestone] 마일스톤 검사 완료
+ok    [pivot] Pivot 트리거·옵션 검사 완료
+ok    [log] BML 로그 검사 완료
+ok    [custom:ms0] MS0이 1순위 가설 H2 검증
+ok    [custom:threshold] 03·05·06·09 목표 숫자 일치
+ok    [custom:team] 역할 FTE·마일스톤 검사 완료 (본인 합계 0.5)
+ok    [custom:events] 04/05 이벤트 8개 일치
+ok    [custom:source] 08·05 출처 검사 완료
+
+결과: FAIL 0 · WARN 1 · ok 16
+=> 통과
