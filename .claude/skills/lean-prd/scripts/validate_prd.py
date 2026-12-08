@@ -28,7 +28,13 @@ validate_prd.py — lean-prd 스킬이 생성한 docs/prd/ 의 *형식*을 검�
 ID 네임스페이스: 가설 H#, 지표 M#, 실험 E#, 마일스톤 MS#, Pivot 옵션 P#, 트리거 T#.
   (지표와 마일스톤을 둘 다 M#로 쓰면 "M2 ≥ 50%"가 지표인지 마일스톤인지 읽을 수 없어 분리한다.)
 
-학생 확장 지점: 파일 하단 CUSTOM_RULES 에 함수를 추가한다 (과제 Part A-3).
+학생 확장 규칙 (CUSTOM_RULES, 과제 Part A-3) — 기본 규칙이 놓치는 "연결의 의미":
+    - custom:ms0        09 MS0의 검증 가설이 01 §4 순위 1위인가
+    - custom:threshold  같은 M#의 목표 숫자가 03 §4 · 05 §2 · 06 §3 통과 · 09 에서 같은가
+                        (위 "검사하지 않는 것" 첫 줄을 이제 검사한다)
+    - custom:team       07 §1 FTE가 숫자·담당 MS#가 있고, '본인' FTE 합계 ≤ 00의 주당 시간 가정 ÷ 40
+    - custom:events     04 §3 과 05 §4 의 이벤트 이름이 같은가
+    - custom:source     08 §2 비용 열마다 출처(URL/[S#]), 08 출처 목록에 확인일, 05에 목표치 출처
 """
 from __future__ import annotations
 
@@ -356,27 +362,144 @@ BASE_RULES = [
 # 예시 규칙 두 개가 주석으로 있다. 참고해서 자신만의 규칙을 최소 2개 작성할 것.
 # ---------------------------------------------------------------------------
 
-# def rule_events_match(prd: Path, r: Report) -> None:
-#     """04 §3 이벤트 이름과 05 §4 이벤트 이름이 일치하는지."""
-#     ev = re.compile(r"`([a-z_]+)`")
-#     e04 = set(ev.findall(section(read(prd, "04-requirements.md"), "## 3. 비기능 요구사항")))
-#     e05 = set(ev.findall(section(read(prd, "05-metrics.md"), "## 4. 측정 방법과 이벤트")))
-#     if e04 != e05:
-#         r.fail(f"[events] 04/05 이벤트 불일치: 04에만 {sorted(e04 - e05)}, 05에만 {sorted(e05 - e04)}")
-#     else:
-#         r.ok("[events] 04/05 이벤트 이름 일치")
+# 아래 규칙은 기본 규칙이 "형식"만 볼 때 놓치는 *연결의 의미*를 검사한다.
+# 변경 이력:
+#   2026-12-08  rule_ms0_targets_top_risk, rule_threshold_consistency, rule_team_capacity,
+#               rule_events_match, rule_sources 추가. PRD v0에서 기본 규칙은 통과했지만
+#               MS0이 1순위 가설이 아니었고(H1 vs H2) 본인 FTE 합계가 주당 시간 가정을
+#               넘었던 것을 사람이 발견 → 같은 실수를 스크립트가 잡도록 규칙화.
 
-# def rule_team_fte(prd: Path, r: Report) -> None:
-#     """07 §1 역할 표의 FTE 열에 숫자가 있는지."""
-#     rows = table_rows(section(read(prd, "07-team.md"), "## 1. 역할과 책임"))
-#     for row in rows:
-#         if len(row) >= 4 and not re.search(r"\d", row[3]):
-#             r.fail(f"[team] 07 §1 '{row[0]}' 투입(FTE)에 숫자 없음")
-#     r.ok("[team] FTE 검사 완료")
+VALUE_RE = re.compile(r"[-+]?\d+(?:\.\d+)?")
+
+
+def _first_number(text: str) -> float | None:
+    m = VALUE_RE.search(text.replace(",", ""))
+    return float(m.group()) if m else None
+
+
+def _metric_targets(prd: Path) -> dict[str, float]:
+    """05 §2 표에서 M# → 목표(MVP) 숫자."""
+    out = {}
+    for row in table_rows(section(read(prd, "05-metrics.md"), "## 2. AARRR 지표")):
+        if len(row) >= 6 and M_ID_RE.fullmatch(row[0]):
+            n = _first_number(row[5])
+            if n is not None:
+                out[row[0]] = abs(n)
+    return out
+
+
+def _ge_claims(text: str) -> list[tuple[str, float]]:
+    """'M2 잠금 자발 복귀율 ≥ 70%' 같은 문장에서 (M#, 숫자) 쌍을 뽑는다. 줄을 넘지 않는다."""
+    pairs = []
+    for m in re.finditer(r"\b(M\d+)\b[^\n≥|]{0,40}≥\s*([-+]?\d+(?:\.\d+)?)", text):
+        pairs.append((m.group(1), abs(float(m.group(2)))))
+    return pairs
+
+
+def rule_ms0_targets_top_risk(prd: Path, r: Report) -> None:
+    """01 §4 순위 1위 가설을 09 MS0이 검증하는지 (bml-cycle.md §3: MS0 = 가장 위험한 가정)."""
+    rank = section(read(prd, "01-problem-and-hypotheses.md"), "## 4. 가장 위험한 가정 순위")
+    first = H_ID_RE.search(rank)
+    if not first:
+        r.fail("[custom:ms0] 01 §4 순위에서 H#를 찾지 못함")
+        return
+    body = re.split(r"^### MS1", section(read(prd, "09-milestones.md"), "## 2. 마일스톤 상세"), flags=re.M)[0]
+    line = re.search(r"검증 가설\s*:\s*(.*)", body)
+    if not line or first.group() not in H_ID_RE.findall(line.group(1)):
+        got = line.group(1).strip() if line else "없음"
+        r.fail(f"[custom:ms0] 09 MS0 검증 가설({got})이 01 §4 순위 1위 {first.group()} 가 아님")
+    else:
+        r.ok(f"[custom:ms0] MS0이 1순위 가설 {first.group()} 검증")
+
+
+def rule_threshold_consistency(prd: Path, r: Report) -> None:
+    """같은 M#의 목표 숫자가 05 §2 · 06 §3 통과 · 03 §4 · 09 §1·§2 에서 동일한지."""
+    targets = _metric_targets(prd)
+    if not targets:
+        r.fail("[custom:threshold] 05 §2에서 숫자 목표를 가진 M#를 찾지 못함")
+        return
+    bad = []
+    for row in table_rows(section(read(prd, "06-experiment-plan.md"), "## 3. 판단 기준")):
+        if len(row) >= 3 and M_ID_RE.search(row[1]):
+            mid = M_ID_RE.search(row[1]).group()
+            n = _first_number(row[2])
+            if mid in targets and n is not None and abs(n) != targets[mid]:
+                bad.append(f"06 {row[0]} {mid} 통과 {row[2]} ≠ 05 목표 {targets[mid]:g}")
+    sources = [
+        ("03 §4", section(read(prd, "03-solution-and-mvp.md"), "## 4. MVP 성공 기준")),
+        ("09", read(prd, "09-milestones.md")),
+    ]
+    for label, text in sources:
+        for mid, n in _ge_claims(text):
+            if mid in targets and n != targets[mid]:
+                bad.append(f"{label} {mid} ≥ {n:g} ≠ 05 목표 {targets[mid]:g}")
+    for b in sorted(set(bad)):
+        r.fail(f"[custom:threshold] {b}")
+    if not bad:
+        r.ok("[custom:threshold] 03·05·06·09 목표 숫자 일치")
+
+
+def rule_team_capacity(prd: Path, r: Report) -> None:
+    """07 §1 FTE가 숫자이고 담당 마일스톤이 MS#이며, '본인' 행 FTE 합계가 00의 주당 시간 가정(÷40)을 넘지 않는지."""
+    rows = table_rows(section(read(prd, "07-team.md"), "## 1. 역할과 책임"))
+    own = 0.0
+    for row in rows:
+        if len(row) < 6:
+            r.fail(f"[custom:team] 07 §1 '{row[0]}' 행이 6열 미만")
+            continue
+        n = _first_number(row[3])
+        if n is None:
+            r.fail(f"[custom:team] 07 §1 '{row[0]}' 투입(FTE)에 숫자 없음")
+            continue
+        if not MS_ID_RE.search(row[4]):
+            r.fail(f"[custom:team] 07 §1 '{row[0]}' 담당 마일스톤에 MS# 없음")
+        if "본인" in row[5]:
+            own += n
+    hours = re.search(r"주\s*(\d+)\s*시간", read(prd, "00-overview.md"))
+    if hours:
+        cap = int(hours.group(1)) / 40
+        if own > cap + 1e-9:
+            r.fail(f"[custom:team] 07 §1 본인 FTE 합계 {own:g} > 00 가정 주 {hours.group(1)}시간 = {cap:g} FTE")
+            return
+    r.ok(f"[custom:team] 역할 FTE·마일스톤 검사 완료 (본인 합계 {own:g})")
+
+
+def rule_events_match(prd: Path, r: Report) -> None:
+    """04 §3 이벤트 이름과 05 §4 이벤트 이름이 일치하는지."""
+    ev = re.compile(r"`([a-z][a-z0-9_]+)`")
+    e04 = set(ev.findall(section(read(prd, "04-requirements.md"), "## 3. 비기능 요구사항")))
+    e05 = set(ev.findall(section(read(prd, "05-metrics.md"), "## 4. 측정 방법과 이벤트")))
+    if not e05:
+        r.fail("[custom:events] 05 §4에 `snake_case` 이벤트가 없음")
+    elif e04 != e05:
+        r.fail(f"[custom:events] 04/05 이벤트 불일치: 04에만 {sorted(e04 - e05)}, 05에만 {sorted(e05 - e04)}")
+    else:
+        r.ok(f"[custom:events] 04/05 이벤트 {len(e05)}개 일치")
+
+
+def rule_sources(prd: Path, r: Report) -> None:
+    """과제 §9: 가격·수치 출처를 08과 05에 남긴다. 08 §2 비용 열은 URL 또는 '출처' 각주를 가져야 하고,
+    08에는 확인일(YYYY-MM-DD)이 적힌 출처 목록이, 05에는 '출처' 줄이 있어야 한다."""
+    t08 = read(prd, "08-tech-stack.md")
+    rows = table_rows(section(t08, "## 2. 계층별 스택"))
+    before = len(r.fails)
+    no_src = [row[0] for row in rows if len(row) >= 5 and not re.search(r"https?://|\[S\d+\]", row[4])]
+    if no_src:
+        r.fail(f"[custom:source] 08 §2 비용 열에 출처(URL 또는 [S#]) 없음 → {', '.join(no_src)}")
+    if not re.search(r"출처[\s\S]*https?://[\s\S]*\d{4}-\d{2}-\d{2}", t08):
+        r.fail("[custom:source] 08에 확인일이 있는 출처 목록 없음")
+    if "출처" not in read(prd, "05-metrics.md"):
+        r.fail("[custom:source] 05에 목표치 출처 없음")
+    if len(r.fails) == before:
+        r.ok("[custom:source] 08·05 출처 검사 완료")
+
 
 CUSTOM_RULES: list = [
-    # rule_events_match,
-    # rule_team_fte,
+    rule_ms0_targets_top_risk,
+    rule_threshold_consistency,
+    rule_team_capacity,
+    rule_events_match,
+    rule_sources,
 ]
 
 # ---------------------------------------------------------------------------

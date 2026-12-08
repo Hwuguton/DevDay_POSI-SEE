@@ -1,0 +1,23 @@
+validate_prd — docs/prd
+
+FAIL  [custom:ms0] 09 MS0 검증 가설(H1)이 01 §4 순위 1위 H2 가 아님
+FAIL  [custom:team] 07 §1 본인 FTE 합계 0.9 > 00 가정 주 20시간 = 0.5 FTE
+FAIL  [custom:source] 08 §2 비용 열에 출처(URL 또는 [S#]) 없음 → 프론트엔드, 백엔드 / API, 데이터, 인증, CI/CD, AI/ML
+FAIL  [custom:source] 08에 확인일이 있는 출처 목록 없음
+WARN  [log] 11 검토 메모가 비어 있음 — 제출 전 검토 내역을 남길 것
+ok    [files] 12개 파일 존재
+ok    [header/meta] 검사 완료
+ok    [heading] 검사 완료
+ok    [placeholder] 검사 완료
+ok    [H#] 가설 5개 정의·참조 검사 완료
+ok    [M#] 지표-가설 커버리지 검사 완료
+ok    [MVP] In/Out 검사 완료
+ok    [stack] 기술 스택 표 검사 완료
+ok    [milestone] 마일스톤 검사 완료
+ok    [pivot] Pivot 트리거·옵션 검사 완료
+ok    [log] BML 로그 검사 완료
+ok    [custom:threshold] 03·05·06·09 목표 숫자 일치
+ok    [custom:events] 04/05 이벤트 5개 일치
+
+결과: FAIL 4 · WARN 1 · ok 13
+=> 실패 — 위 항목을 고치고 다시 실행
