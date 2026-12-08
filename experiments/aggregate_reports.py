@@ -5,7 +5,8 @@
     python3 experiments/aggregate_reports.py experiments/cycle-1/data
     python3 experiments/aggregate_reports.py experiments/cycle-1/data --start 2026-12-10
 
-data 폴더에는 참가자 코드로 이름 붙인 파일을 둔다: P01.jsonl, P02.jsonl, …
+data 폴더에는 참가자 코드로 이름 붙인 파일을 둔다: 팀원 T01.jsonl~T05.jsonl, 외부 참가자 P01.jsonl, …
+(팀원·외부를 따로도 집계한다 — 개발자 본인 평가 편향 확인, PRD 10 §1 R7)
 (POSI-SEE가 %APPDATA%\\POSI-SEE\\reports.jsonl 에 세션마다 한 줄씩 쌓는 파일 그대로)
 
 지표 정의는 docs/prd/05-metrics.md §2:
@@ -111,12 +112,20 @@ def main(argv: list[str]) -> int:
     print(f"M7 Esc 정지 비율    = {esc}/{locks} = {pct(esc, locks)}")
     print(f"M3 주 4일 이상 사용 = {m3}/{len(ps)} = {pct(m3, len(ps))}")
     print(f"M4 유지율 상승폭    = " + (f"{sum(m4s) / len(m4s):+.1f}%p (n={len(m4s)})" if m4s else "- (5일차 이후 기록 없음)"))
+    groups = {"팀원(T)": [p for p in ps if p["code"].upper().startswith("T")],
+              "외부(P)": [p for p in ps if not p["code"].upper().startswith("T")]}
+    if all(groups.values()):
+        for name, g in groups.items():
+            gl = sum(p["warnings"] for p in g)
+            gr = sum(p["self_recoveries"] for p in g)
+            ge = sum(p["esc_stops"] for p in g)
+            print(f"  {name} {len(g)}명: M2 {gr}/{gl} = {pct(gr, gl)} · M7 {pct(ge, gl)}")
     old = sum(p["old_format"] for p in ps)
     if old:
         print(f"주의: 측정 필드가 없는 예전 형식 세션 {old}개 — 자발 복귀·Esc가 0으로 집계됨. 측정 필드가 추가된 exe로 기록했는지 확인")
 
     if locks < MIN_LOCKS or len(ps) < 5:
-        verdict = f"실험 무효 (참가자 {len(ps)}명 / 잠금 {locks}회 — 최소 5명·{MIN_LOCKS}회) → 기간 연장"
+        verdict = f"실험 무효 (참가자 {len(ps)}명 / 잠금 {locks}회 — 최소 5명·{MIN_LOCKS}회) → 결론 없이 재실행 (09 MS0 No-Go)"
     else:
         m2 = rec / locks * 100
         verdict = ("통과 → Persevere 제안 (MS1로)" if m2 >= PASS else
