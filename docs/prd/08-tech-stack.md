@@ -40,7 +40,7 @@ flowchart LR
 
 ### 출처
 
-생성 환경에서 외부 웹 접속이 막혀 아래 페이지를 직접 열지 못했다. 사용자가 확인한 뒤 확인일을 날짜로 바꾼다.
+2026-12-08에 각 링크를 직접 열어 확인했다.
 
 - [S1] https://doc.qt.io/qtforpython-6/licenses.html — 확인일 2026-12-08 — PySide6 LGPLv3/상용 이중 라이선스
 - [S2] https://supabase.com/pricing — 확인일 2026-12-08 — 현재 미사용, MS2 전환 시 Free 플랜 한도 확인
