@@ -44,7 +44,7 @@ flowchart LR
 
 - [S1] https://doc.qt.io/qtforpython-6/licenses.html — 확인일 2026-12-08 — PySide6 LGPLv3/상용 이중 라이선스
 - [S2] https://supabase.com/pricing — 확인일 2026-12-08 — 현재 미사용, MS2 전환 시 Free 플랜 한도 확인
-- [S3] https://docs.github.com/en/billing/concepts/product-billing/github-actions — 확인일 생성일 2026-12-08 — 공개 저장소 무료 여부, private 무료 분·Windows 배수, Releases 비용
+- [S3] https://docs.github.com/en/billing/concepts/product-billing/github-actions — 확인일 2026-12-08 — 공개 저장소 무료 여부, private 무료 분·Windows 배수, Releases 비용
 - [S4] https://posthog.com/docs/libraries/python — 확인일 2026-12-08 — Python SDK·Feature Flag 지원
 - [S5] https://workspace.google.com/products/forms/ — 확인일 2026-12-08 — 파일 업로드 질문은 응답자 Google 로그인 필요(제출 편의성 확인)
 - [S6] https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/code-signing-options — 확인일 2026-12-08 — 코드 서명 옵션과 SmartScreen
