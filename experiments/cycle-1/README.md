@@ -31,7 +31,7 @@
 6. 받은 파일을 `data/T01.jsonl`, `data/P01.jsonl` …로 저장 (내용에 개인정보 없음 — 날짜·수치만) 후 집계:
 
 ```bash
-python3 experiments/aggregate_reports.py experiments/cycle-1/data
+python3 experiments/aggregate_reports.py experiments/cycle-1/data --start 2026-12-09 --end 2026-12-11
 ```
 
 7. 12/12에 출력과 인터뷰 요약을 아래 결과 섹션에 붙이고, Claude Code에서 `/lean-prd cycle` 실행 → `docs/prd/11-bml-log.md` Cycle 1 추가 및 결정에 따른 섹션 갱신

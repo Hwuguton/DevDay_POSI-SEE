@@ -3,7 +3,7 @@
 
 사용법:
     python3 experiments/aggregate_reports.py experiments/cycle-1/data
-    python3 experiments/aggregate_reports.py experiments/cycle-1/data --start 2026-12-10
+    python3 experiments/aggregate_reports.py experiments/cycle-1/data --start 2026-12-09 --end 2026-12-11
 
 data 폴더에는 참가자 코드로 이름 붙인 파일을 둔다: 팀원 T01.jsonl~T05.jsonl, 외부 참가자 P01.jsonl, …
 (팀원·외부를 따로도 집계한다 — 개발자 본인 평가 편향 확인, PRD 10 §1 R7)
@@ -14,6 +14,8 @@ data 폴더에는 참가자 코드로 이름 붙인 파일을 둔다: 팀원 T01
     M7 Esc 정지 비율    = Σ esc_stops ÷ Σ warnings
     M3 주 4일 이상 사용 = 첫 7일 중 measured_sec 합 ≥ 1800초인 날이 4일 이상인 참가자 비율
     M4 유지율 상승폭    = 5일차 이후 세션 평균 good_pct − 1일차 평균 good_pct (%p)
+세션 날짜는 시작 시각(= date − session_sec)으로 정한다. 앱은 창을 닫은 시각을 date에 남기므로,
+밤에 시작해 자정 넘어 닫은 세션이 다음 날로 밀리지 않게 하기 위해서다. --start/--end도 시작 시각 기준.
 판단 기준(06 §3 E1): M2 통과 ≥ 70%, 실패 < 50%, 잠금 합계 30회 미만이면 실험 무효.
 """
 from __future__ import annotations
@@ -21,7 +23,7 @@ from __future__ import annotations
 import json
 import sys
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 ACTIVE_DAY_SEC = 1800
@@ -42,14 +44,22 @@ def load(path: Path) -> list[dict]:
     return rows
 
 
+def started_at(row: dict) -> datetime:
+    """세션 시작 시각. date는 창을 닫은 시각이라 session_sec만큼 거슬러 올라간다."""
+    return datetime.fromisoformat(row["date"]) - timedelta(seconds=row.get("session_sec") or 0)
+
+
 def day_of(row: dict) -> date:
-    return datetime.fromisoformat(row["date"]).date()
+    return started_at(row).date()
 
 
-def participant(code: str, rows: list[dict], start: date | None) -> dict:
+def participant(code: str, rows: list[dict], start: date | None, end: date | None = None) -> dict:
+    total = len(rows)
     if start:
         rows = [r for r in rows if day_of(r) >= start]
-    rows.sort(key=lambda r: r["date"])
+    if end:
+        rows = [r for r in rows if day_of(r) <= end]
+    rows.sort(key=started_at)
     old = sum(1 for r in rows if any(f not in r for f in MEASURE_FIELDS))
     first = day_of(rows[0]) if rows else None
     per_day: dict[int, float] = defaultdict(float)
@@ -66,6 +76,7 @@ def participant(code: str, rows: list[dict], start: date | None) -> dict:
     return {
         "code": code,
         "sessions": len(rows),
+        "excluded": total - len(rows),
         "old_format": old,
         "hours": sum(r.get("measured_sec", 0) for r in rows) / 3600,
         "warnings": sum(r.get("warnings", 0) for r in rows),
@@ -87,11 +98,12 @@ def main(argv: list[str]) -> int:
         return 2
     folder = Path(argv[1])
     start = date.fromisoformat(argv[argv.index("--start") + 1]) if "--start" in argv else None
+    end = date.fromisoformat(argv[argv.index("--end") + 1]) if "--end" in argv else None
     files = sorted(folder.glob("*.jsonl"))
     if not files:
         print(f"{folder}에 *.jsonl 없음")
         return 2
-    ps = [participant(f.stem, load(f), start) for f in files]
+    ps = [participant(f.stem, load(f), start, end) for f in files]
 
     print("| 참가자 | 세션 | 측정 시간 | 잠금 | 자발 복귀 | Esc | 일시정지 | M2 | M7 | 7일 중 활성일 | M4 (%p) |")
     print("|---|---|---|---|---|---|---|---|---|---|---|")
@@ -120,6 +132,9 @@ def main(argv: list[str]) -> int:
             gr = sum(p["self_recoveries"] for p in g)
             ge = sum(p["esc_stops"] for p in g)
             print(f"  {name} {len(g)}명: M2 {gr}/{gl} = {pct(gr, gl)} · M7 {pct(ge, gl)}")
+    excluded = [f"{p['code']} {p['excluded']}개" for p in ps if p["excluded"]]
+    if excluded:
+        print(f"기간 밖이라 제외한 세션 (시작 시각 기준 {start or '-'} ~ {end or '-'}): " + ", ".join(excluded))
     old = sum(p["old_format"] for p in ps)
     if old:
         print(f"주의: 측정 필드가 없는 예전 형식 세션 {old}개 — 자발 복귀·Esc가 0으로 집계됨. 측정 필드가 추가된 exe로 기록했는지 확인")
