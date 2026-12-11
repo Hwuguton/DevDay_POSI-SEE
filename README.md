@@ -13,7 +13,7 @@ DevDay 출품 자세교정 프로그램 POSI-SEE
 
 ```bash
 python3 .claude/skills/lean-prd/scripts/validate_prd.py docs/prd
-python3 experiments/aggregate_reports.py experiments/cycle-1/data
+python3 experiments/aggregate_reports.py experiments/cycle-1/data --start 2026-12-09 --end 2026-12-11
 ```
 
 기존 DevDay PRD는 [`POSI-SEE PRD.md`](POSI-SEE%20PRD.md)(구현 명세), 린 PRD는 `docs/prd/`(가설·실험 계획)입니다.
